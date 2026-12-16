@@ -1,0 +1,16 @@
+:root {
+  --c-brand: #079E98;        /* fonds / icônes uniquement */
+  --c-brand-text: #056F6B;   /* texte teal (AA) */
+  --c-ink: #193A4B; --c-muted: #4A6674; --c-mint: rgba(212, 240, 230, 0.72);
+  --c-surface: rgba(238, 246, 247, 0.56); --c-glass: rgba(245, 252, 253, 0.52); --c-glass-border: rgba(255, 255, 255, 0.78); --c-line: rgba(182, 206, 214, 0.72);
+  --c-warn-bg: rgba(255, 243, 216, 0.80); --c-warn-text: #7A5518;
+}
+.dark {
+  --c-brand-text: #5FD6CF; --c-ink: #E6F2F4; --c-muted: #A9C2CC; --c-mint: rgba(18, 53, 58, 0.72);
+  --c-surface: rgba(14, 29, 36, 0.54); --c-glass: rgba(16, 34, 43, 0.52); --c-glass-border: rgba(255, 255, 255, 0.22); --c-line: rgba(42, 70, 81, 0.75);
+  --c-warn-bg: rgba(58, 46, 20, 0.78); --c-warn-text: #F3D08A;
+}
+html { font-family: "Lato", system-ui, sans-serif; color: var(--c-ink); background: var(--c-surface); }
+body { margin: 0; }
+:focus-visible { outline: 3px solid var(--c-brand); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; } }

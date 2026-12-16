@@ -1,0 +1,27 @@
+00:32:25 START v9: Bin__0 fix + exact Mesh_0 bezel + smooth walls + WEBP/poly optimize
+00:32:25 Assigned clean Poubelle_Medicale_Satine material to Bin__0
+00:32:25 Mur_Peinture_Gris_Chaud_Mat normal strength -> 0.14 (velvety satin walls)
+00:32:25 Exact Mesh_0 LCD bezel fit applied to Écran • illustration fixe de simulation
+00:34:02 Geometry optimization saved ~2199962 triangles across Salle/Vitrine background
+00:34:56 PBR baked: Infirmière · assise au clavier [DefaultMaterial.005] res=2048 keys=['base', 'rough', 'metal', 'norm']
+00:35:25 PBR baked: Sol [Sol_Carrelage_Gris_Satine] res=1024 keys=['base', 'rough', 'norm']
+00:35:44 PBR baked: Table_Blue_Square [MAT_Table_Blue_Slate] res=1024 keys=['base', 'norm']
+00:36:12 PBR baked: A • Main et avant-bras en supination [Silicone_Peau_A • Main et avan] res=512 keys=['base', 'rough', 'norm']
+00:36:41 PBR baked: B • Main et avant-bras en pronation [Silicone_Peau_B • Main et avan] res=512 keys=['base', 'rough', 'norm']
+00:37:12 PBR baked: C • Pied et cheville [Silicone_Peau_C • Pied et chev] res=512 keys=['base', 'rough', 'norm']
+00:37:42 PBR baked: D • Segment jambier [Silicone_Peau_D • Segment jamb] res=512 keys=['base', 'rough', 'norm']
+00:38:12 PBR baked: E • Pied de profil [Silicone_Peau_E • Pied de prof] res=512 keys=['base', 'rough', 'norm']
+00:38:42 PBR baked: Main gauche • sculpture anatomique [Silicone_Peau_Main gauche • sc] res=512 keys=['base', 'rough', 'norm']
+00:39:03 PBR baked: Accoudoir droit • coussin de soutien [Vinyle médical •_Accoudoir droi] res=512 keys=['base', 'norm']
+00:39:22 PBR baked: Coussin anatomique • vinyle marine [Vinyle médical •_Coussin anatom] res=512 keys=['base', 'norm']
+00:39:33 PBR baked: Etiquette_Flacon_Bas [Flacon_Etiquette_Etiquette_Flac] res=256 keys=['base']
+00:39:43 PBR baked: Etiquette_Flacon_Bas.001 [Flacon_Etiquette_Etiquette_Flac.001] res=256 keys=['base']
+00:39:53 PBR baked: Etiquette_Flacon_Haut [Flacon_Etiquette_Etiquette_Flac.002] res=256 keys=['base']
+00:40:03 PBR baked: Etiquette_Flacon_Haut.001 [Flacon_Etiquette_Etiquette_Flac.003] res=256 keys=['base']
+00:40:12 PBR baked: Etiquette_Flacon_Moyen [Flacon_Etiquette_Etiquette_Flac.004] res=256 keys=['base']
+00:40:22 PBR baked: Etiquette_Flacon_Moyen.001 [Flacon_Etiquette_Etiquette_Flac.005] res=256 keys=['base']
+00:40:54 High-density Option 2 GI targets: join=170 + separate=4
+00:40:55 Joined smooth room shell: Salle_Architecture_LM (10491 polys)
+00:42:19 High-density GI Lightmap saved: C:\Users\Windows 10\Downloads\surgisuture-dashboard\public\models\lm_salle.png (2.30 MB)
+00:43:24 EXPORT salle (AUTO, draco=True) -> 37.27 MB
+00:43:24 FINI v9 (658.9s)

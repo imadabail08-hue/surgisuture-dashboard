@@ -1,0 +1,20 @@
+# Frontend
+node_modules/
+dist/
+
+# Backend Python
+backend/.venv/
+.venv/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+
+# Env & logs
+.env
+.env.*
+*.log
+
+# OS
+.DS_Store
+Thumbs.db

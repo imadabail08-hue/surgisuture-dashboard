@@ -1,0 +1,16 @@
+{
+  "_doc": "Tous les champs sont optionnels. Sans models ni roomImage : fond neutre + « Scène Blender à fournir ». Coordonnées en pixels dans referenceSize (défaut 1920×1080).",
+  "referenceSize": { "w": 1920, "h": 1080 },
+  "roomImage": "/room-blender.webp",
+  "zoneImage": "/zone-suture-blender.webp",
+  "models": {
+    "salle": "/models/web_salle.glb",
+    "robot": "/models/web_robot.glb",
+    "patient": "/models/web_patient.glb"
+  },
+  "camera": "nom de la caméra Blender (information)",
+  "wallRect": { "x": 0, "y": 0, "w": 100, "h": 50, "blenderObject": "objet de l'écran mural" },
+  "hotspots": [
+    { "id": "unique", "label": "Libellé", "x": 0, "y": 0, "blenderObject": "objet Blender (information)", "screen": "0 à 9 : écran ouvert au clic ; absent = non cliquable" }
+  ]
+}

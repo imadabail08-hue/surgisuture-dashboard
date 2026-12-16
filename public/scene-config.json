@@ -1,0 +1,24 @@
+{
+  "referenceSize": { "w": 1920, "h": 1080 },
+  "roomImage": "/room-blender.webp",
+  "zoneImage": "/zone-suture-blender.webp",
+  "models": {
+    "salle": "/models/web_salle.glb",
+    "robot": "/models/web_robot.glb",
+    "patient": "/models/web_patient.glb"
+  },
+  "camera": "Camera_Reference_16x9",
+  "wallRect": { "x": 663, "y": 286, "w": 417, "h": 226, "blenderObject": "Tableau_Circ_Vitre" },
+  "hotspots": [
+    { "id": "wall-screen", "label": "Vision IA", "x": 1110, "y": 399, "blenderObject": "Tableau_Circ_Vitre", "screen": "1" },
+    { "id": "table", "label": "Zone de suture", "x": 952, "y": 745, "blenderObject": "Plateau · cadre inox et chant 35 mm", "screen": "2" },
+    { "id": "robot", "label": "Bras robotique", "x": 615, "y": 635, "blenderObject": "SURGISUTURE_Robot_Root", "screen": "3" },
+    { "id": "shelf-left", "label": "Workflows", "x": 285, "y": 420, "blenderObject": "Armoire_Gauche", "screen": "4" },
+    { "id": "operator", "label": "Accord opérateur", "x": 1380, "y": 640, "blenderObject": "Etudiante_Poste", "screen": "5" },
+    { "id": "sim-screen", "label": "Paramètres", "x": 1500, "y": 420, "blenderObject": "Armoire_Droite", "screen": "6" },
+    { "id": "exam-table", "label": "Incidents", "x": 1673, "y": 762, "blenderObject": "Table_Examen", "screen": "7" },
+    { "id": "patient", "label": "Bilans & cours", "x": 340, "y": 820, "blenderObject": "Patient_Fauteuil_Root", "screen": "8" },
+    { "id": "pc-screen", "label": "Connexions", "x": 1139, "y": 675, "blenderObject": "Écran et support", "screen": "9" }
+  ],
+  "_note": "Scène 3D réelle (Draco + WebP) + repli 2D Blender."
+}
