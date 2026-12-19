@@ -9,6 +9,33 @@ import type {
 } from "../types";
 import type { AdapterId, ConnectionStatus } from "@/contracts";
 
+/** Timeout par défaut des requêtes HTTP vers la passerelle (P2-1). */
+export const HTTP_TIMEOUT_MS = 8000;
+/** Timeout d'ouverture initiale du WebSocket /ws/twin (P2-1). */
+export const WS_OPEN_TIMEOUT_MS = 6000;
+/** Backoff exponentiel borné de la reconnexion WebSocket : 5 tentatives maximum (P2-1). */
+export const WS_RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 10000] as const;
+
+/** fetch avec annulation par AbortController au-delà de `timeoutMs` (P2-1). */
+export async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs: number = HTTP_TIMEOUT_MS,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (controller.signal.aborted) {
+      throw new Error(`Passerelle injoignable : délai de ${timeoutMs} ms dépassé`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export interface TwinPosePayload {
   joints_deg?: number[];
   gripper?: number;
@@ -40,6 +67,9 @@ export class LiveAdapter implements SurgiAdapter {
   private listeners = new Set<(s: SurgiSnapshot) => void>();
   private ws: WebSocket | null = null;
   private disposed = false;
+  private reconnectAttempts = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private cancelPendingOpen: (() => void) | null = null;
 
   constructor(baseUrl: string) {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
@@ -77,25 +107,117 @@ export class LiveAdapter implements SurgiAdapter {
     this.emit({ ...this.snap, connections: conns });
   }
 
+  private markGatewayConnected() {
+    const conns = this.snap.connections.map((c) =>
+      c.id === "gateway"
+        ? { ...c, mode: "live" as const, state: "connecte" as const, detail: "Passerelle reconnectée" }
+        : c,
+    );
+    this.emit({ ...this.snap, connections: conns });
+  }
+
+  private clearReconnectTimer() {
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  /** Reconnexion bornée (5 tentatives, backoff 1/2/4/8/10 s) après une coupure inattendue. */
+  private scheduleReconnect() {
+    if (this.disposed || this.reconnectTimer !== null) return;
+    const max = WS_RECONNECT_DELAYS_MS.length;
+    if (this.reconnectAttempts >= max) {
+      this.markGatewayError("Passerelle hors ligne (reconnexion épuisée)");
+      return;
+    }
+    const delay = WS_RECONNECT_DELAYS_MS[this.reconnectAttempts]!;
+    this.reconnectAttempts += 1;
+    this.markGatewayError(`Reconnexion passerelle (${this.reconnectAttempts}/${max})…`);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      void this.attemptReconnect();
+    }, delay);
+  }
+
+  private async attemptReconnect(): Promise<void> {
+    if (this.disposed) return;
+    try {
+      await this.openSocket();
+    } catch {
+      if (!this.disposed) this.scheduleReconnect();
+      return;
+    }
+    if (this.disposed) return;
+    this.reconnectAttempts = 0;
+    try {
+      const res = await fetchWithTimeout(`${this.baseUrl}/api/snapshot`);
+      if (res.ok) this.emit(this.mergeSnapshot((await res.json()) as Partial<SurgiSnapshot>));
+    } catch {
+      // WebSocket rétabli : les trames /ws/twin resynchroniseront l'état.
+    }
+    // Ne pas écraser une nouvelle coupure survenue pendant le rafraîchissement.
+    if (!this.disposed && this.ws !== null) this.markGatewayConnected();
+  }
+
   async connect(): Promise<void> {
     this.disposed = false;
-    const res = await fetch(`${this.baseUrl}/api/snapshot`);
+    this.clearReconnectTimer();
+    this.reconnectAttempts = 0;
+    const res = await fetchWithTimeout(`${this.baseUrl}/api/snapshot`);
     if (!res.ok) throw new Error(`Passerelle HTTP ${res.status}`);
     const initial = (await res.json()) as Partial<SurgiSnapshot>;
     this.emit(this.mergeSnapshot(initial));
+    await this.openSocket();
+  }
 
+  /**
+   * Ouvre /ws/twin avec un timeout de 6 s. La reconnexion n'est armée que pour une coupure
+   * survenue APRÈS l'ouverture ; un échec d'ouverture rejette simplement la promesse.
+   */
+  private openSocket(): Promise<void> {
     const wsUrl = this.baseUrl.replace(/^http/i, "ws") + "/ws/twin";
-    await new Promise<void>((resolve, reject) => {
+    return new Promise<void>((resolve, reject) => {
       const ws = new WebSocket(wsUrl);
       let settled = false;
+      let opened = false;
       this.ws = ws;
-      ws.onopen = () => {
-        if (!settled) {
-          settled = true;
-          resolve();
+      const detach = () => {
+        ws.onopen = null;
+        ws.onmessage = null;
+        ws.onerror = null;
+        ws.onclose = null;
+      };
+      const settle = () => {
+        settled = true;
+        clearTimeout(timer);
+        this.cancelPendingOpen = null;
+      };
+      const fail = (err: Error) => {
+        if (settled) return;
+        settle();
+        detach();
+        try {
+          ws.close();
+        } catch {
+          // déjà fermé
         }
+        if (this.ws === ws) this.ws = null;
+        reject(err);
+      };
+      const timer = setTimeout(
+        () => fail(new Error(`WebSocket /ws/twin : ouverture non aboutie après ${WS_OPEN_TIMEOUT_MS} ms`)),
+        WS_OPEN_TIMEOUT_MS,
+      );
+      this.cancelPendingOpen = () => fail(new Error("Adaptateur libéré"));
+      ws.onopen = () => {
+        if (settled) return;
+        opened = true;
+        settle();
+        resolve();
       };
       ws.onmessage = (ev) => {
+        if (this.ws !== ws) return;
         try {
           const parsed = JSON.parse(String(ev.data)) as Partial<SurgiSnapshot>;
           this.emit(this.mergeSnapshot(parsed));
@@ -105,22 +227,25 @@ export class LiveAdapter implements SurgiAdapter {
       };
       ws.onerror = () => {
         if (!settled) {
-          settled = true;
-          reject(new Error("WebSocket /ws/twin indisponible"));
-        } else if (!this.disposed) {
+          fail(new Error("WebSocket /ws/twin indisponible"));
+        } else if (opened && !this.disposed && this.ws === ws) {
           this.markGatewayError("WebSocket déconnecté");
         }
       };
       ws.onclose = () => {
-        if (!this.disposed) {
-          this.markGatewayError("Connexion passerelle fermée");
+        if (!settled) {
+          fail(new Error("WebSocket /ws/twin fermé avant ouverture"));
+          return;
         }
+        if (this.disposed || this.ws !== ws) return;
+        this.ws = null;
+        this.scheduleReconnect();
       };
     });
   }
 
   private async postJson<T = SurgiSnapshot>(path: string, body?: unknown): Promise<T> {
-    const res = await fetch(`${this.baseUrl}${path}`, {
+    const res = await fetchWithTimeout(`${this.baseUrl}${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -267,9 +392,20 @@ export class LiveAdapter implements SurgiAdapter {
 
   dispose(): void {
     this.disposed = true;
-    if (this.ws) {
-      this.ws.close();
-      this.ws = null;
+    this.clearReconnectTimer();
+    this.cancelPendingOpen?.();
+    const ws = this.ws;
+    this.ws = null;
+    if (ws) {
+      ws.onopen = null;
+      ws.onmessage = null;
+      ws.onerror = null;
+      ws.onclose = null;
+      try {
+        ws.close();
+      } catch {
+        // déjà fermé
+      }
     }
     this.listeners.clear();
   }

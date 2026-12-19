@@ -68,7 +68,7 @@ export const ABAFUSION_GRAPHS: Record<WorkflowId, AbaWorkflowGraph> = {
         "x": 361.5,
         "y": 170.0,
         "parameters": {
-          "code": "const entree = input ?? {};\nconst corps = entree.data ?? entree.body ?? entree;\n\nconst horodatage = new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14);\nconst suffixe = Math.random().toString(36).slice(2, 6);\nconst runId = `run-${horodatage}-${suffixe}`;\n\nreturn {\n  run_id: runId,\n  operateur: String(corps.operateur ?? 'hajar'),\n  date_debut: new Date().toISOString(),\n  parametres: { seuil_erreur_mm: 2, ecart_pas_max_mm: 1.5, nb_points: 3 },\n  stitches: [1, 2, 3].map(n => ({ stitch_id: n, statut: 'a_faire' })),\n  m03_payload: { run_id: runId, stitch_id: 1 }\n};"
+          "code": "const entree = input ?? {};\nconst corps = entree.data ?? entree.body ?? entree;\n\nconst horodatage = new Date().toISOString().replace(/[:\\-T.Z]/g, '').slice(0, 14);\nconst suffixe = Math.random().toString(36).slice(2, 6);\nconst runId = `run-${horodatage}-${suffixe}`;\n\nreturn {\n  run_id: runId,\n  operateur: String(corps.operateur ?? 'hajar'),\n  date_debut: new Date().toISOString(),\n  parametres: { seuil_erreur_mm: 2, ecart_pas_max_mm: 1.5, nb_points: 3 },\n  stitches: [1, 2, 3].map(n => ({ stitch_id: n, statut: 'a_faire' })),\n  m03_payload: { run_id: runId, stitch_id: 1 }\n};"
         }
       },
       {

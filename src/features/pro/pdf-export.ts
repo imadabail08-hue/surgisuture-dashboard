@@ -27,6 +27,60 @@ export interface BilanPdfPayload {
   selectedPairId: number | null;
 }
 
+/** Alias contractuel du payload du rapport PDF M08. */
+export type PdfReportPayload = BilanPdfPayload;
+
+/** Textes réellement dessinés sur le PDF (KPIs + garde-fous G07) : source unique pour le rendu et les tests. */
+export interface PdfReportTexts {
+  /** [libellé, valeur] des 4 KPIs de la synthèse. */
+  kpis: [string, string][];
+  /** Valeur de la case « Erreur IK 4-DOF » (section 3). */
+  ikError: string;
+  /** [titre, valeur] des 4 garde-fous (section 5). */
+  guards: [string, string][];
+  /** Mention non clinique de l'en-tête. */
+  simulationBadge: string;
+  /** Tous les textes ci-dessus, à plat. */
+  lines: string[];
+}
+
+export function resolvePdfReportTexts(payload: PdfReportPayload): PdfReportTexts {
+  // G07 : en LIVE (passerelle connectée), aucune valeur de démonstration ; « simulé » uniquement en Démo.
+  const live = payload.gatewayConnected;
+  const pointsText =
+    live && payload.totalPoints <= 0
+      ? "À recevoir"
+      : `${payload.donePoints} / ${payload.totalPoints} (${Math.round((payload.donePoints / Math.max(1, payload.totalPoints)) * 100)} %)`;
+  const kpis: [string, string][] = [
+    ["POINTS RÉUSSIS", pointsText],
+    ["ERREUR IK MAX", payload.errorLabel ?? (live ? "À recevoir" : "0,25 mm")],
+    ["TENSION MOYENNE", payload.tensionLabel ?? (live ? "À recevoir" : "2,42 N")],
+    ["INCIDENTS M07", String(payload.incidentCount)],
+  ];
+  const ikError = payload.errorLabel ?? (live ? "À recevoir" : "0,00 mm (URDF)");
+  const guards: [string, string][] = [
+    [
+      "E-Stop & Sécurité",
+      payload.eStopTriggered
+        ? "DÉCLENCHÉ (ARRÊT)"
+        : live
+          ? "Aucun arrêt demandé"
+          : "Armé · Relâché (simulé)",
+    ],
+    ["Horloge ROS 2", live ? "/clock : À recevoir" : "/clock · use_sim_time=true (simulé)"],
+    ["Collision Berceau", live ? "À recevoir" : "Garde > 11,4 cm (simulé)"],
+    ["Politique M07", "Fail-Closed · Actif"],
+  ];
+  const simulationBadge = "Données non cliniques · Simulation";
+  return {
+    kpis,
+    ikError,
+    guards,
+    simulationBadge,
+    lines: [...kpis.flat(), ikError, ...guards.flat(), simulationBadge],
+  };
+}
+
 const CAMERA_LABELS: Record<CameraSourceChoice, string> = {
   simulation: "Caméra Vision IA · Plan salle",
   blender: "Caméra Vision IA · Gros plan suture",
@@ -157,6 +211,7 @@ export async function generateBilanPdfBlob(payload: BilanPdfPayload): Promise<Bl
   const H = 1754;
   const PAD = 52;
   const CW = W - PAD * 2;
+  const texts = resolvePdfReportTexts(payload);
 
   const canvas = document.createElement("canvas");
   canvas.width = W;
@@ -213,7 +268,7 @@ export async function generateBilanPdfBlob(payload: BilanPdfPayload): Promise<Bl
   ctx.fillStyle = "#7A5518";
   ctx.font = "bold 13.5px Lato, Segoe UI, sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText("Données non cliniques · Simulation", W - PAD - badgeW / 2, y + 67);
+  ctx.fillText(texts.simulationBadge, W - PAD - badgeW / 2, y + 67);
   ctx.textAlign = "left";
 
   y += 94;
@@ -231,12 +286,8 @@ export async function generateBilanPdfBlob(payload: BilanPdfPayload): Promise<Bl
   const kpiGap = 16;
   const kpiW = (CW - kpiGap * 3) / 4;
   const kpiH = 88;
-  const kpis = [
-    { lbl: "POINTS RÉUSSIS", val: `${payload.donePoints} / ${payload.totalPoints} (${Math.round((payload.donePoints / Math.max(1, payload.totalPoints)) * 100)} %)`, col: "#193A4B" },
-    { lbl: "ERREUR IK MAX", val: payload.errorLabel ?? (payload.gatewayConnected ? "À recevoir" : "0,25 mm"), col: "#193A4B" },
-    { lbl: "TENSION MOYENNE", val: payload.tensionLabel ?? (payload.gatewayConnected ? "À recevoir" : "2,42 N"), col: "#193A4B" },
-    { lbl: "INCIDENTS M07", val: String(payload.incidentCount), col: payload.incidentCount > 0 ? "#9E211B" : "#097A5C" },
-  ];
+  const kpiColors = ["#193A4B", "#193A4B", "#193A4B", payload.incidentCount > 0 ? "#9E211B" : "#097A5C"];
+  const kpis = texts.kpis.map(([lbl, val], idx) => ({ lbl, val, col: kpiColors[idx]! }));
   kpis.forEach((k, idx) => {
     const kx = PAD + idx * (kpiW + kpiGap);
     roundRectPath(ctx, kx, y, kpiW, kpiH, 14);
@@ -504,7 +555,7 @@ export async function generateBilanPdfBlob(payload: BilanPdfPayload): Promise<Bl
     ["J3 Coude (7:1)", `${(j[2] ?? 0).toFixed(1).replace(".", ",")}°`],
     ["J6 Roulis (1:1)", `${(j[3] ?? 0).toFixed(1).replace(".", ",")}°`],
     ["J4 / J5", "Retirés (4-DOF)"],
-    ["Erreur IK 4-DOF", payload.errorLabel ?? (payload.gatewayConnected ? "À recevoir" : "0,00 mm (URDF)")],
+    ["Erreur IK 4-DOF", texts.ikError],
   ]);
 
   // --- 4. COURBES CINÉMATIQUES ---
@@ -586,21 +637,8 @@ export async function generateBilanPdfBlob(payload: BilanPdfPayload): Promise<Bl
   y += 18;
   const gGap = 14;
   const gW = (CW - gGap * 3) / 4;
-  // G07 : en LIVE (passerelle connectée), aucune affirmation matérielle codée en dur ; « Simulé » en Démo.
-  const live = payload.gatewayConnected;
-  const guards: [string, string][] = [
-    [
-      "E-Stop & Sécurité",
-      payload.eStopTriggered
-        ? "DÉCLENCHÉ (ARRÊT)"
-        : live
-          ? "Aucun arrêt demandé"
-          : "Armé · Relâché (simulé)",
-    ],
-    ["Horloge ROS 2", live ? "/clock : À recevoir" : "/clock · use_sim_time=true (simulé)"],
-    ["Collision Berceau", live ? "À recevoir" : "Garde > 11,4 cm (simulé)"],
-    ["Politique M07", "Fail-Closed · Actif"],
-  ];
+  // G07 : textes résolus par resolvePdfReportTexts (aucune valeur de démo en LIVE).
+  const guards = texts.guards;
   guards.forEach(([tLabel, vLabel], i) => {
     const gx = PAD + i * (gW + gGap);
     roundRectPath(ctx, gx, y, gW, 68, 12);

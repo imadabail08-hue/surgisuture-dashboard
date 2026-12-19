@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useRef } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef } from "react";
 import { type ThreeEvent, Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Environment, Html, OrbitControls, useGLTF, useTexture } from "@react-three/drei";
 import * as THREE from "three";
@@ -30,6 +30,10 @@ import {
 } from "./suture-realism";
 
 useGLTF.setDecoderPath("/draco/");
+
+// Temporaires réutilisés par la mise à jour de pose (alloués une seule fois, jamais dans le useFrame).
+const _tmpSwageWorld = new THREE.Vector3();
+const _tmpQDelta = new THREE.Quaternion();
 
 const DEFAULT_MODELS = {
   salle: "/models/web_salle.glb",
@@ -127,9 +131,6 @@ function SurgicalRoomModels() {
   const threshold = useStore((s) => s.threshold);
   const sensitivity = useStore((s) => s.sensitivity);
   const annotations = useStore((s) => s.annotations);
-  const sutureProgress = useStore((s) => s.sutureProgress);
-  const twinJoints = useStore((s) => s.twinJoints);
-  const twinGripper = useStore((s) => s.twinGripper);
   const visionRgb = useStore((s) => s.snapshot.visionImages?.rgb ?? null);
   const cameraFps = useStore((s) => s.snapshot.camera.fps ?? null);
   const usbVisionUrl = useStore((s) => s.usbVisionUrl) || VISION_LIVE_URL;
@@ -348,7 +349,8 @@ function SurgicalRoomModels() {
   const wallMonitor = useMemo(() => new WallMonitorTexture(), []);
   useEffect(() => () => wallMonitor.dispose(), [wallMonitor]);
 
-  const wallProgressStep = Math.round(sutureProgress * 2) / 2;
+  // Quantifié au demi-point : ne re-rend le composant qu'aux changements de palier, pas à 60 Hz
+  const wallProgressStep = useStore((s) => Math.round(s.sutureProgress * 2) / 2);
 
   useEffect(() => {
     const all = adapter.getWallDetections();
@@ -538,9 +540,16 @@ function SurgicalRoomModels() {
     [robotRefs],
   );
 
-  // Applique J1..J6, préhension berceau, aiguille + nœud + fil continu V3, Closure_09..01 et mors calibrés
-  useEffect(() => {
-    const qDelta = new THREE.Quaternion();
+  // Applique J1..J6, préhension berceau, aiguille + nœud + fil continu V3, Closure_09..01 et mors calibrés.
+  // Lu via getState() dans useFrame (aucun abonnement React à sutureProgress/twinJoints/twinGripper) ;
+  // la signature légère évite de reconstruire le rig quand la pose n'a pas changé.
+  const lastPoseSigRef = useRef<string>("");
+  const syncRobotPose = useCallback(() => {
+    const { sutureProgress, twinJoints, twinGripper } = useStore.getState();
+    const sig = `${sutureProgress}|${twinGripper}|${twinJoints.join(",")}|${robot.scene.uuid}`;
+    if (sig === lastPoseSigRef.current) return;
+    lastPoseSigRef.current = sig;
+    const qDelta = _tmpQDelta;
     robotRefs.pivots.forEach((p, idx) => {
       const deg = twinJoints[idx] ?? 0;
       qDelta.setFromAxisAngle(p.localAxis, THREE.MathUtils.degToRad(deg));
@@ -578,7 +587,7 @@ function SurgicalRoomModels() {
     robotRefs.finishingKnot.knotMesh.visible = isHeld && pose.closureProg >= SUTURE_STITCH_SITES.length - 0.25;
 
     if (isHeld) {
-      const swageWorld = new THREE.Vector3();
+      const swageWorld = _tmpSwageWorld;
       robotRefs.needleRig.swageWorldForPose(pose.needlePosThree, pose.needleQuatBlender, swageWorld);
       const pts = computeContinuousThreadPoints(pose.frameFloat, swageWorld);
       if (pts.length >= 2) {
@@ -624,7 +633,18 @@ function SurgicalRoomModels() {
       }
     }
     liveUntilRef.current = Math.max(liveUntilRef.current, performance.now() + 350);
-  }, [robot.scene, robotRefs, twinJoints, sutureProgress, twinGripper]);
+  }, [robot.scene, robotRefs]);
+
+  // Passe initiale dès que robotRefs est prêt (signature réinitialisée pour forcer l'application)
+  useEffect(() => {
+    lastPoseSigRef.current = "";
+    syncRobotPose();
+  }, [syncRobotPose]);
+
+  // Enregistré AVANT le useFrame du flux table/mur : l'écran est rendu avec la pose à jour de la même frame
+  useFrame(() => {
+    syncRobotPose();
+  });
 
   useEffect(() => {
     liveUntilRef.current = Math.max(liveUntilRef.current, performance.now() + 2500);

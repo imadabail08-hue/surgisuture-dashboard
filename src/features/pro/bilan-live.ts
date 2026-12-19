@@ -63,18 +63,27 @@ export function computeBilanKpis(i: BilanInputs): BilanKpis {
   let running: boolean;
 
   if (i.live) {
-    total = i.nbPoints || i.sessionNbPoints || 3;
+    // G07 : sans nombre de points reçu (ni passerelle ni paramètres de session), on n'invente pas « 3 ».
+    total = i.nbPoints > 0 ? i.nbPoints : Math.max(0, i.sessionNbPoints);
     const prog = i.liveProgress ?? 0;
-    const byProg = Math.floor((prog / 9) * total + 1e-9);
-    const byPoint = i.execStatus === "termine" ? i.pointCourant : Math.max(0, i.pointCourant - 1);
-    done = prog >= 8.95 ? total : clamp(Math.max(byProg, byPoint), 0, total);
-    pct = Math.round((done / total) * 100);
-    pointsText = `${done} / ${total} (${pct} %)`;
+    if (total <= 0) {
+      total = 0;
+      done = 0;
+      pct = 0;
+      pointsText = "À recevoir";
+      finished = false;
+    } else {
+      const byProg = Math.floor((prog / 9) * total + 1e-9);
+      const byPoint = i.execStatus === "termine" ? i.pointCourant : Math.max(0, i.pointCourant - 1);
+      done = prog >= 8.95 ? total : clamp(Math.max(byProg, byPoint), 0, total);
+      pct = Math.round((done / total) * 100);
+      pointsText = `${done} / ${total} (${pct} %)`;
+      finished = done >= total && (i.execStatus === "termine" || prog >= 8.95);
+    }
     errorMm = i.erreurCibleMm ?? i.erreurPassageMm ?? null;
     tensionN = null;
     incidentCount = i.incidentsCount;
     alert = incidentCount > 0 || i.stopActive;
-    finished = done >= total && (i.execStatus === "termine" || prog >= 8.95);
     running = i.executing || (prog > 0 && !finished);
   } else {
     total = 9;
