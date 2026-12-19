@@ -30,14 +30,27 @@ from .schemas import (
 from .state import GatewayState, utc_iso
 
 
-def create_app(gateway_state: GatewayState | None = None) -> FastAPI:
+def create_app(gateway_state: GatewayState | None = None, simulate: bool | None = None) -> FastAPI:
     state = gateway_state or GatewayState()
+    if simulate is not None:
+        state.simulate = simulate
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        yield
-        if state._stitch_task and not state._stitch_task.done():
-            state._stitch_task.cancel()
+        async def _ros2_watchdog() -> None:
+            # P0-4 : repasse ros2 « en attente » quand /joint_states n'arrive plus (> 3 s).
+            while True:
+                await asyncio.sleep(1.0)
+                if state.refresh_ros2_freshness():
+                    await state.broadcast()
+
+        watchdog = asyncio.create_task(_ros2_watchdog())
+        try:
+            yield
+        finally:
+            watchdog.cancel()
+            if state._stitch_task and not state._stitch_task.done():
+                state._stitch_task.cancel()
 
     app = FastAPI(
         title="SURGISUTURE AI — Passerelle Live",
@@ -66,6 +79,7 @@ def create_app(gateway_state: GatewayState | None = None) -> FastAPI:
 
     @app.get("/api/snapshot", response_model=SurgiSnapshot)
     async def get_snapshot() -> SurgiSnapshot:
+        state.refresh_ros2_freshness()
         return state.snap
 
     @app.post("/api/session/start", response_model=SurgiSnapshot)
@@ -92,6 +106,9 @@ def create_app(gateway_state: GatewayState | None = None) -> FastAPI:
             return await state.apply_operator_decision(payload)
         except ValueError as err:
             raise HTTPException(status_code=409, detail=str(err)) from err
+        except PermissionError as err:
+            # M04 « autorise » refusé tant que l'arrêt d'urgence verrouille le point suivant (réarmement requis).
+            raise HTTPException(status_code=403, detail=str(err)) from err
 
     @app.post("/api/stitch/execute", response_model=SurgiSnapshot)
     async def execute_stitch(duration_s: float = 2.4) -> SurgiSnapshot:
@@ -104,7 +121,16 @@ def create_app(gateway_state: GatewayState | None = None) -> FastAPI:
 
     @app.post("/api/stop", response_model=SurgiSnapshot)
     async def emergency_stop(reason: str = "Arrêt demandé par l'opérateur") -> SurgiSnapshot:
+        # M07 fail-closed : stop.confirmed reste False tant que le robot n'a pas accusé sur /ws/robot.
         return await state.trigger_emergency_stop(reason=reason)
+
+    @app.post("/api/rearm", response_model=SurgiSnapshot)
+    async def rearm(operateur: str = "op_demo", force: bool = False) -> SurgiSnapshot:
+        """Réarmement explicite après arrêt d'urgence (nécessite l'accusé robot, sauf force=true journalisé)."""
+        try:
+            return await state.rearm(operateur=operateur, force=force)
+        except ValueError as err:
+            raise HTTPException(status_code=409, detail=str(err)) from err
 
     # --- Endpoints d'ingestion équipe (Mustapha IA, ROS 2 / Blender, Incidents) ---
 

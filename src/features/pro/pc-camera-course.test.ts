@@ -20,10 +20,35 @@ describe("observePcVision", () => {
 
     state().dismissCourseComment();
     expect(observePcVision("drawerClosed", false, { status: "waiting", pairsCount: null }, true)).toBe(true);
+    // Caméra brute sans modèle IA connecté : on ne doit jamais annoncer le modèle comme actif
+    expect(state().activeCourseComment).toMatchObject({
+      title: "Caméra PC active",
+      body: "Flux vidéo local affiché sur l’écran mural (en attente du modèle IA).",
+    });
+    expect(state().activeCourseComment?.title).not.toBe("Observation de l’écran IA");
+    expect(state().activeCourseComment?.body).not.toContain("le modèle IA sont affichés");
+  });
+
+  it("IA connectée : libellé 'Observation de l’écran IA' si le décompte est inconnu, 'Détection' sinon", () => {
+    expect(observePcVision("drawerClosed", false, { status: "connected", pairsCount: null }, true)).toBe(true);
     expect(state().activeCourseComment).toMatchObject({
       title: "Observation de l’écran IA",
       body: "La caméra PC et le modèle IA sont affichés en direct sur l’écran mural.",
     });
+    expect(state().activeCourseComment?.title).not.toBe("Caméra PC active");
+
+    state().dismissCourseComment();
+    expect(observePcVision("points", false, connected, true)).toBe(true);
+    expect(state().activeCourseComment).toMatchObject({ kind: "vision_detect", title: "Détection sur l’écran IA" });
+    expect(state().activeCourseComment?.body).toContain("3 paires");
+  });
+
+  it("caméra brute : muet sans vidéo ni IA, et jamais sur le déclencheur 'points' tant que l’IA n’est pas connectée", () => {
+    const waiting = { status: "waiting", pairsCount: null } as const;
+    expect(observePcVision("drawerClosed", false, waiting, false)).toBe(false);
+    expect(observePcVision("points", false, waiting, true)).toBe(false);
+    expect(state().activeCourseComment).toBeNull();
+    expect(state().stageMode).toBe("overview");
   });
 
   it.each<[string, () => void, boolean]>([

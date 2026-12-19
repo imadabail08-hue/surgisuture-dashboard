@@ -67,12 +67,15 @@ export class WallMonitorTexture {
   drawPcCamera() {
     if (!this.lastState?.pcCamera) return;
     const { video, message } = getPcCamera();
-    const { image, pairsCount, status, fps } = getPcInference();
+    const { image, pairsCount, status, fps, updatedAt } = getPcInference();
     const { ctx, canvas } = this;
     const W = canvas.width, H = canvas.height;
     const videoReady = Boolean(video && video.readyState >= 2 && video.videoWidth && video.videoHeight);
     const source: CanvasImageSource | null = image ?? (videoReady ? video : null);
     const modelLive = Boolean(image);
+    // Annotation périmée (> 3 s, 204 successifs) : ne pas prétendre « MODÈLE LIVE ».
+    const annotationAgeS = image && updatedAt !== null ? Math.max(0, (Date.now() - updatedAt) / 1000) : null;
+    const annotationStale = annotationAgeS !== null && annotationAgeS > 3;
     const px = 96, py = 46, pw = 832, ph = 468;
     const plural = (n: number) => `${n} paire${n > 1 ? "s" : ""} E → X`;
 
@@ -92,7 +95,13 @@ export class WallMonitorTexture {
     ctx.fillStyle = "#E8FBF9";
     ctx.font = "bold 18px Lato, sans-serif";
     ctx.fillText(
-      modelLive ? "VISION IA EN DIRECT · MODÈLE LIVE" : source ? "CAMÉRA PC EN DIRECT" : "CAMÉRA PC · EN ATTENTE",
+      modelLive
+        ? annotationStale
+          ? `VISION IA · DERNIÈRE ANNOTATION (${Math.round(annotationAgeS ?? 0)}s)`
+          : "VISION IA EN DIRECT · MODÈLE LIVE"
+        : source
+          ? "CAMÉRA PC EN DIRECT"
+          : "CAMÉRA PC · EN ATTENTE",
       84, 31,
     );
 

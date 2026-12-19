@@ -145,4 +145,51 @@ describe("démo 3D locale isolée & passation live Mustapha", () => {
     expect(useStore.getState().sutureProgress).toBe(1.2);
     expect(useStore.getState().toasts.some((t) => t.text.includes("Mustapha"))).toBe(true);
   });
+
+  it("détecte la dérive lente cumulative (demoBaselineLiveSnap) : +0.6° par pas, passation dès que l'écart cumulé dépasse 1.5°", async () => {
+    const initialSnap = makeSnap({ joints_deg: [0, 0, 0, 0], suture_progress: 0 });
+    let wsListener: ((s: SurgiSnapshot) => void) | null = null;
+    let currentSnap = initialSnap;
+
+    vi.spyOn(LiveAdapter.prototype, "connect").mockImplementation(async function (this: LiveAdapter) {
+      currentSnap = initialSnap;
+    });
+    vi.spyOn(LiveAdapter.prototype, "getSnapshot").mockImplementation(() => currentSnap);
+    vi.spyOn(LiveAdapter.prototype, "subscribe").mockImplementation((listener) => {
+      wsListener = listener;
+      return () => {
+        wsListener = null;
+      };
+    });
+    vi.spyOn(LiveAdapter.prototype, "dispose").mockImplementation(() => {});
+
+    expect(await useStore.getState().connectGateway("http://127.0.0.1:8000")).toBe(true);
+    expect(wsListener).not.toBeNull();
+
+    useStore.getState().setLocalDemoActive(true);
+    useStore.getState().syncTwinPose([15, -20, 30, 5], 0.65, 3.5);
+
+    const pushJ1 = (deg: number) => {
+      const snap = makeSnap({ joints_deg: [deg, 0, 0, 0] });
+      currentSnap = snap;
+      wsListener!(snap);
+    };
+
+    // Pas lents de +0.6° : chaque pas isolé est du bruit, seul le cumul compte
+    pushJ1(0.6);
+    expect(useStore.getState().localDemoActive).toBe(true);
+    pushJ1(1.2);
+    expect(useStore.getState().localDemoActive).toBe(true);
+    expect(useStore.getState().twinJoints).toEqual([15, -20, 30, 5]);
+    expect(useStore.getState().toasts.some((t) => t.text.includes("Mustapha"))).toBe(false);
+
+    // 1.8° cumulés > 1.5° -> passation automatique + toast
+    pushJ1(1.8);
+    expect(useStore.getState().localDemoActive).toBe(false);
+    expect(useStore.getState().toasts.some((t) => t.text.includes("Mustapha"))).toBe(true);
+
+    // Pas suivant : on reste en live
+    pushJ1(2.4);
+    expect(useStore.getState().localDemoActive).toBe(false);
+  });
 });

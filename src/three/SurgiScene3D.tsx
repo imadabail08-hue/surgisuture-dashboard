@@ -3,7 +3,7 @@ import { type ThreeEvent, Canvas, useFrame, useThree } from "@react-three/fiber"
 import { Environment, Html, OrbitControls, useGLTF, useTexture } from "@react-three/drei";
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
-import { useStore } from "@/store";
+import { isLiveCourseChannel, useStore } from "@/store";
 import { JOINT_NAMES } from "@/contracts";
 import { VISION_LIVE_URL } from "@/config/live-urls";
 import { useVisionLive } from "@/features/pro/vision-live";
@@ -11,7 +11,12 @@ import { filterDetections } from "@/features/screen0/filter";
 import { WallMonitorTexture } from "./WallCanvasTexture";
 import { fitCurvedMonitorScreen } from "./curved-screen";
 import { CAMERA_PRESETS, computeClosureWeightsDescending, computeSurgicalStitchPose, resolveActiveCameraPose } from "./scene-math";
-import { buildVisionCourseComment, buildMidlineCourseComment, buildRobotMoveCourseComment } from "@/features/pro/interactive-course";
+import {
+  buildVisionCourseComment,
+  buildMidlineCourseComment,
+  buildRobotMoveCourseComment,
+  buildLiveRobotMoveCourseComment,
+} from "@/features/pro/interactive-course";
 import { BLENDER_NEEDLE_PARAMS, SUTURE_STITCH_SITES } from "./suture-timeline";
 import {
   buildFinishingKnotMesh,
@@ -678,9 +683,21 @@ function SurgicalRoomModels() {
           const state = useStore.getState();
           if (!state.courseEnabled || e.delta > 2) return;
           e.stopPropagation();
-          state.setCourseComment(
-            buildRobotMoveCourseComment({ progress: state.sutureProgress, jointsDeg: state.twinJoints }),
-          );
+          // Ne jamais écraser une alerte active (erreur point / sécurité)
+          if (
+            state.activeCourseComment?.kind === "error_point" ||
+            state.activeCourseComment?.kind === "error_safety"
+          ) {
+            return;
+          }
+          if (isLiveCourseChannel(state)) {
+            state.setCourseComment(buildLiveRobotMoveCourseComment({ jointsDeg: state.twinJoints }));
+            return;
+          }
+          state.setCourseComment({
+            ...buildRobotMoveCourseComment({ progress: state.sutureProgress, jointsDeg: state.twinJoints }),
+            source: "demo",
+          });
         }}
         onPointerOver={() => {
           if (useStore.getState().courseEnabled) document.body.style.cursor = "pointer";

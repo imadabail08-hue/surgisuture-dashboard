@@ -291,6 +291,12 @@ interface State {
 }
 
 let liveUnsub: (() => void) | null = null;
+/**
+ * P1-1 : pose live de référence fixée au 1er snapshot reçu pendant la démo locale.
+ * Permet de détecter une série de petits pas lents (cumul > 1,5°) qu'une comparaison snapshot-à-snapshot rate.
+ * Réinitialisée dès que localDemoActive repasse à false (ou à chaque nouvelle démo).
+ */
+let demoBaselineLiveSnap: SurgiSnapshot | null = null;
 const defaultAdapter = new MockAdapter();
 const initial = () => ({
   courseEnabled: true,
@@ -391,12 +397,14 @@ export const useStore = create<State>((set) => ({
   toggleAnnotations: () => set((s) => ({ annotations: !s.annotations })),
   setThreshold: (threshold) => set({ threshold }),
   setSensitivity: (sensitivity) => set({ sensitivity }),
-  setLocalDemoActive: (localDemoActive) =>
+  setLocalDemoActive: (localDemoActive) => {
+    if (!localDemoActive || !useStore.getState().localDemoActive) demoBaselineLiveSnap = null;
     set((s) =>
       localDemoActive !== s.localDemoActive
         ? { localDemoActive, activeCourseComment: null }
         : { localDemoActive },
-    ),
+    );
+  },
   setTwinJoint: (idx, deg) =>
     set((s) => {
       const next = [...s.twinJoints] as JointTuple;
@@ -482,12 +490,19 @@ export const useStore = create<State>((set) => ({
     if (prevAdapter instanceof LiveAdapter) prevAdapter.dispose();
 
     const live = new LiveAdapter(targetUrl);
+    demoBaselineLiveSnap = null;
     set({ gatewayUrl: targetUrl, gatewayStatus: "connecting", gatewayError: null });
     try {
       await live.connect();
       let prevLiveSnap: SurgiSnapshot | null = live.getSnapshot();
       liveUnsub = live.subscribe((snap) => {
-        const liveMoved = hasLiveRobotActivity(prevLiveSnap, snap);
+        const demoNow = useStore.getState().localDemoActive;
+        if (!demoNow) demoBaselineLiveSnap = null;
+        else if (demoBaselineLiveSnap === null) demoBaselineLiveSnap = prevLiveSnap ?? snap;
+        const liveMoved =
+          hasLiveRobotActivity(prevLiveSnap, snap) ||
+          (demoNow && hasLiveRobotActivity(demoBaselineLiveSnap, snap));
+        if (liveMoved && demoNow) demoBaselineLiveSnap = null;
         prevLiveSnap = snap;
         let shouldNotifyHandover = false;
         set((prev) => {
@@ -564,6 +579,7 @@ export const useStore = create<State>((set) => ({
     }
   },
   disconnectGateway: () => {
+    demoBaselineLiveSnap = null;
     if (liveUnsub) {
       liveUnsub();
       liveUnsub = null;
@@ -582,6 +598,7 @@ export const useStore = create<State>((set) => ({
     });
   },
   reset: () => {
+    demoBaselineLiveSnap = null;
     if (liveUnsub) {
       liveUnsub();
       liveUnsub = null;

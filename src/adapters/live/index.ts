@@ -251,6 +251,20 @@ export class LiveAdapter implements SurgiAdapter {
     }
   }
 
+  /** Réarmement explicite après arrêt d'urgence (POST /api/rearm) — requiert l'accusé robot côté passerelle. */
+  async requestRearm(): Promise<{ sent: boolean; reason: string }> {
+    try {
+      const next = await this.postJson<Partial<SurgiSnapshot>>("/api/rearm");
+      this.emit(this.mergeSnapshot(next));
+      return { sent: true, reason: "Réarmement opérateur enregistré · un nouvel accord M04 est requis." };
+    } catch (err) {
+      return {
+        sent: false,
+        reason: err instanceof Error ? err.message : "Échec du réarmement.",
+      };
+    }
+  }
+
   dispose(): void {
     this.disposed = true;
     if (this.ws) {

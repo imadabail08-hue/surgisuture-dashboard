@@ -62,6 +62,7 @@ def test_emergency_stop_blocks_next_point_and_forbids_auto_resume() -> None:
     assert stop["requested_at"] is not None
     assert stop["next_point_blocked"] is True
     assert stop["auto_resume_allowed"] is False
+    assert stop["confirmed"] is False  # P0-1 : pas d'auto-confirmation sans accusé robot
 
     # Exécution bloquée après arrêt d'urgence (S7-14)
     assert client.post("/api/stitch/execute?duration_s=0.01").status_code == 403
@@ -133,6 +134,7 @@ def test_websocket_twin_stream() -> None:
 
 def test_f_automation_bridge_wf01_to_wf04_and_callback() -> None:
     app = create_app()
+    app.state.gateway.simulate = True  # valeurs de démo (0,25 mm…) autorisées uniquement en simulateur explicite
     callbacks: list[tuple[str, dict[str, object], dict[str, str]]] = []
 
     async def fake_poster(url: str, body: dict[str, object], headers: dict[str, str]) -> bool:
@@ -233,8 +235,10 @@ def test_f_automation_bridge_wf01_to_wf04_and_callback() -> None:
     # 5. WF04 : GET /suture/stop_confirm (méthode GET utilisée par Hajar)
     r_stop = client.get("/suture/stop_confirm", headers=auth_hdr)
     assert r_stop.status_code == 200
-    assert r_stop.json()["arret_confirme"] is True
+    assert r_stop.json()["arret_confirme"] is False  # P0-1 : pas d'accusé robot → non confirmé
     assert r_stop.json()["auto_resume_allowed"] is False
+    assert r_stop.json()["next_point_blocked"] is True
+    assert client.get("/api/snapshot").json()["stop"]["confirmed"] is False
 
 
 def test_compute_v3_pose_matches_blender_keyframes() -> None:
@@ -266,7 +270,7 @@ def test_websocket_robot_tailscale_bidirectional() -> None:
         assert health["robot_ws_clients"] == 1
 
         snap = client.get("/api/snapshot").json()
-        assert snap["connections"][2]["state"] == "connecte"
+        assert snap["connections"][2]["state"] != "connecte"  # P0-4 : socket ouvert ≠ joint_states frais
 
         # Heartbeat ping -> pong
         ws.send_json({"type": "ping", "payload": {}})
@@ -278,6 +282,7 @@ def test_websocket_robot_tailscale_bidirectional() -> None:
         assert ack_j == {"type": "ack", "event": "joints", "ok": True}
         assert len(client.get("/api/snapshot").json()["twin"]["joints_deg"]) == 4
         assert abs(client.get("/api/snapshot").json()["twin"]["joints_deg"][0] - 28.647889) < 0.01
+        assert client.get("/api/snapshot").json()["connections"][2]["state"] == "connecte"
 
         ws.send_json({"type": "joints", "payload": {"position": [0.5, 0.0, 0.0, 0.0, 0.0, 0.25], "unit": "rad"}})
         assert ws.receive_json() == {"type": "ack", "event": "joints", "ok": True}
@@ -325,6 +330,7 @@ def test_websocket_robot_tailscale_bidirectional() -> None:
         client.post("/api/stop", json={})
         cmd_stop = ws.receive_json()
         assert cmd_stop["type"] == "emergency_stop"
+        assert client.get("/api/snapshot").json()["stop"]["confirmed"] is False
 
         ws.send_json({"type": "stop_confirmed", "payload": {"confirmed": True, "motif": "freins ROS 2 activés"}})
         assert ws.receive_json() == {"type": "ack", "event": "stop_confirmed", "ok": True}
@@ -345,3 +351,158 @@ def test_websocket_twin_lite_mode() -> None:
         assert updated["twin"]["joints_deg"] == [10.0, -20.0, 35.0, 5.0]
         assert updated["twin"]["suture_progress"] == 5.2
         assert updated["twin"]["gripper"] == 0.4
+
+
+EXPIRED = "2000-01-01T00:00:00Z"
+
+
+def test_m07_stop_fail_closed_until_robot_ack_then_explicit_rearm() -> None:
+    client = TestClient(create_app())
+    client.post("/api/session/start?nb_points=3")
+    assert client.post("/api/auth/decision", json={"decision": "autorise"}).status_code == 200
+
+    with client.websocket_connect("/ws/robot") as ws:
+        assert ws.receive_json()["type"] == "welcome"
+
+        # 1. Arrêt demandé sans accusé : confirmed=False, point suivant bloqué
+        stop = client.post("/api/stop").json()["stop"]
+        assert ws.receive_json()["type"] == "emergency_stop"
+        assert stop["requested_at"] is not None
+        assert stop["confirmed"] is False
+        assert stop["next_point_blocked"] is True
+        assert stop["auto_resume_allowed"] is False
+
+        # Réarmement refusé tant que le robot n'a pas accusé
+        assert client.post("/api/rearm").status_code == 409
+        assert client.get("/api/snapshot").json()["stop"]["next_point_blocked"] is True
+
+        # 2. Accusé robot corrélé : confirmed=True, toujours bloqué
+        ws.send_json({"type": "stop_confirmed", "payload": {"confirmed": True, "motif": "freins ROS 2"}})
+        assert ws.receive_json() == {"type": "ack", "event": "stop_confirmed", "ok": True}
+        stop = client.get("/api/snapshot").json()["stop"]
+        assert stop["confirmed"] is True
+        assert stop["next_point_blocked"] is True
+        assert stop["auto_resume_allowed"] is False
+
+        # 3. Nouvel accord M04 refusé tant que non réarmé ; l'exécution reste interdite
+        assert client.post("/api/auth/decision", json={"decision": "autorise"}).status_code == 403
+        assert client.get("/api/snapshot").json()["stop"]["next_point_blocked"] is True
+        assert client.post("/api/stitch/execute?duration_s=0.01").status_code == 403
+
+        # 4. Réarmement explicite → verrou levé, nouvel accord accepté
+        r_rearm = client.post("/api/rearm?operateur=hajar")
+        assert r_rearm.status_code == 200
+        stop = r_rearm.json()["stop"]
+        assert stop["requested_at"] is None
+        assert stop["confirmed"] is None
+        assert stop["next_point_blocked"] is False
+        assert stop["auto_resume_allowed"] is False
+        assert client.post("/api/auth/decision", json={"decision": "autorise"}).status_code == 200
+        assert client.post("/api/stitch/execute?duration_s=0.01").status_code == 200
+
+
+def test_m07_ack_without_pending_stop_is_ignored() -> None:
+    client = TestClient(create_app())
+    client.post("/api/session/start?nb_points=3")
+    with client.websocket_connect("/ws/robot") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "stop_confirmed", "payload": {"confirmed": True}})
+        assert ws.receive_json() == {"type": "ack", "event": "stop_confirmed", "ok": True}
+    stop = client.get("/api/snapshot").json()["stop"]
+    assert stop["confirmed"] is None
+    assert stop["requested_at"] is None
+
+
+def test_m04_expired_agreement_is_refused_server_side() -> None:
+    app = create_app()
+    client = TestClient(app)
+    gw = app.state.gateway
+
+    # Expiré à la réception : décision convertie en « expire », refusée (409), exécution interdite
+    client.post("/api/session/start?nb_points=3")
+    gw.snap.auth.expire_a = EXPIRED
+    assert client.post("/api/auth/decision", json={"decision": "autorise"}).status_code == 409
+    snap = client.get("/api/snapshot").json()
+    assert snap["auth"]["decision"] == "expire"
+    assert snap["auth"]["authorized_stitch_id"] is None
+    assert snap["incidents"][0]["type"] == "delai_depasse"
+    assert client.post("/api/stitch/execute?duration_s=0.01").status_code == 403
+
+    # Expiré à la consommation : accord valide puis périmé avant l'exécution
+    client.post("/api/session/start?nb_points=3")
+    assert client.post("/api/auth/decision", json={"decision": "autorise"}).status_code == 200
+    gw.snap.auth.expire_a = EXPIRED
+    assert client.post("/api/stitch/execute?duration_s=0.01").status_code == 403
+    snap = client.get("/api/snapshot").json()
+    assert snap["auth"]["decision"] == "expire"
+    assert snap["twin"]["suture_progress"] == 0.0
+
+
+def test_wf03_live_without_fresh_measure_invents_nothing() -> None:
+    client = TestClient(create_app())  # simulate=False par défaut = LIVE (G07)
+    client.post("/api/session/start?nb_points=3")
+
+    # WF01 #06 : aucune caméra fraîche → pas de stream_ok / valide inventés
+    obs = client.get("/suture/observation?stitch_id=1").json()
+    assert obs["stream_ok"] is False and obs["valide"] is False
+    assert obs["timestamp"] is None and obs["age_image_s"] is None
+
+    # WF03 #05 : exécution sans mesure robot → None partout, valide faux
+    assert client.post("/api/auth/decision", json={"decision": "autorise"}).status_code == 200
+    r = client.post("/suture/execute_stitch", json={"stitch_id": 1, "duration_s": 0.01})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["statut"] == "mesure_non_recue" and body["resultat"] == "en_attente"
+    assert body["valide"] is False and body["mesure_fraiche"] is False
+    assert body["erreur_cible_mm"] is None and body["erreur_passage_mm"] is None
+    assert body["opening_before_mm"] is None and body["collision"] is None
+    ex = client.get("/api/snapshot").json()["execution"]
+    assert ex["erreur_cible_mm"] is None and ex["erreur_passage_mm"] is None
+
+    # WF03 #11 : réobservation sans mesure → pas d'ouverture inventée, valide faux
+    reobs = client.get("/suture/reobserve?stitch_id=1").json()
+    assert reobs["opening_after_mm"] is None
+    assert reobs["stream_ok"] is False and reobs["valide"] is False
+
+    # Une vraie image fraîche + observation IA valide → observation honnêtement valide
+    client.post("/api/ingest/camera", json={"source": "rgb"})
+    client.post("/api/ingest/ai", json={"obs_key": "obs-live-1", "valid": True})
+    obs = client.get("/suture/observation?stitch_id=1").json()
+    assert obs["stream_ok"] is True and obs["valide"] is True
+    assert obs["age_image_s"] is not None and obs["age_image_s"] <= 2.0
+
+
+def test_ros2_connection_waits_for_fresh_joint_states() -> None:
+    app = create_app()
+    client = TestClient(app)
+    gw = app.state.gateway
+
+    def ros2() -> dict:
+        conn = client.get("/api/snapshot").json()["connections"][2]
+        assert conn["id"] == "ros2"
+        return conn
+
+    # Exécution du jumeau local ≠ ROS 2 connecté
+    client.post("/api/session/start?nb_points=3")
+    client.post("/api/auth/decision", json={"decision": "autorise"})
+    assert client.post("/api/stitch/execute?duration_s=0.01").status_code == 200
+    assert ros2()["state"] != "connecte"
+
+    with client.websocket_connect("/ws/robot") as ws:
+        ws.receive_json()  # welcome
+        # Socket ouvert + pose jumeau locale : toujours en attente
+        assert ros2()["state"] != "connecte"
+        assert "attente" in ros2()["detail"]
+        client.post("/api/twin/pose", json={"suture_progress": 2.0})
+        assert ros2()["state"] != "connecte"
+
+        # /joint_states frais reçu du client robot → connecté
+        ws.send_json({"type": "joints", "payload": {"position": [0.1, 0.0, 0.0, 0.0], "unit": "rad"}})
+        assert ws.receive_json() == {"type": "ack", "event": "joints", "ok": True}
+        assert ros2()["state"] == "connecte"
+
+        # Plus de joint_states depuis > 3 s → retour « en attente »
+        gw._last_joint_states_mono -= 10.0
+        stale = ros2()
+        assert stale["state"] != "connecte"
+        assert "attente" in stale["detail"]

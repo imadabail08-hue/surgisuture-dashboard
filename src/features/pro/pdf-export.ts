@@ -11,6 +11,9 @@ export interface BilanPdfPayload {
   twinJoints: JointTuple;
   incidentCount: number;
   eStopTriggered: boolean;
+  /** Libellés KPI optionnels (rétrocompatibles) ; défauts historiques si absents. */
+  errorLabel?: string;
+  tensionLabel?: string;
   gatewayConnected: boolean;
   thresholds: {
     nbPoints: number;
@@ -230,8 +233,8 @@ export async function generateBilanPdfBlob(payload: BilanPdfPayload): Promise<Bl
   const kpiH = 88;
   const kpis = [
     { lbl: "POINTS RÉUSSIS", val: `${payload.donePoints} / ${payload.totalPoints} (${Math.round((payload.donePoints / Math.max(1, payload.totalPoints)) * 100)} %)`, col: "#193A4B" },
-    { lbl: "ERREUR IK MAX", val: "0,25 mm", col: "#193A4B" },
-    { lbl: "TENSION MOYENNE", val: "2,42 N", col: "#193A4B" },
+    { lbl: "ERREUR IK MAX", val: payload.errorLabel ?? (payload.gatewayConnected ? "À recevoir" : "0,25 mm"), col: "#193A4B" },
+    { lbl: "TENSION MOYENNE", val: payload.tensionLabel ?? (payload.gatewayConnected ? "À recevoir" : "2,42 N"), col: "#193A4B" },
     { lbl: "INCIDENTS M07", val: String(payload.incidentCount), col: payload.incidentCount > 0 ? "#9E211B" : "#097A5C" },
   ];
   kpis.forEach((k, idx) => {
@@ -501,7 +504,7 @@ export async function generateBilanPdfBlob(payload: BilanPdfPayload): Promise<Bl
     ["J3 Coude (7:1)", `${(j[2] ?? 0).toFixed(1).replace(".", ",")}°`],
     ["J6 Roulis (1:1)", `${(j[3] ?? 0).toFixed(1).replace(".", ",")}°`],
     ["J4 / J5", "Retirés (4-DOF)"],
-    ["Erreur IK 4-DOF", "0,00 mm (URDF)"],
+    ["Erreur IK 4-DOF", payload.errorLabel ?? (payload.gatewayConnected ? "À recevoir" : "0,00 mm (URDF)")],
   ]);
 
   // --- 4. COURBES CINÉMATIQUES ---
@@ -583,10 +586,19 @@ export async function generateBilanPdfBlob(payload: BilanPdfPayload): Promise<Bl
   y += 18;
   const gGap = 14;
   const gW = (CW - gGap * 3) / 4;
+  // G07 : en LIVE (passerelle connectée), aucune affirmation matérielle codée en dur ; « Simulé » en Démo.
+  const live = payload.gatewayConnected;
   const guards: [string, string][] = [
-    ["E-Stop & Sécurité", payload.eStopTriggered ? "DÉCLENCHÉ (ARRÊT)" : "Armé · Relâché (0 ms)"],
-    ["Horloge ROS 2", payload.gatewayConnected ? "/clock Live ROS 2" : "/clock · use_sim_time=true"],
-    ["Collision Berceau", "Garde > 11,4 cm · OK"],
+    [
+      "E-Stop & Sécurité",
+      payload.eStopTriggered
+        ? "DÉCLENCHÉ (ARRÊT)"
+        : live
+          ? "Aucun arrêt demandé"
+          : "Armé · Relâché (simulé)",
+    ],
+    ["Horloge ROS 2", live ? "/clock : À recevoir" : "/clock · use_sim_time=true (simulé)"],
+    ["Collision Berceau", live ? "À recevoir" : "Garde > 11,4 cm (simulé)"],
     ["Politique M07", "Fail-Closed · Actif"],
   ];
   guards.forEach(([tLabel, vLabel], i) => {

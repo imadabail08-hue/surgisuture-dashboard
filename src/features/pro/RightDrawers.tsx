@@ -6,7 +6,11 @@ import { useVisionLive } from "./vision-live";
 import { generateBilanPdfBlob } from "./pdf-export";
 import { LiveAdapter } from "@/adapters";
 import { VISION_DASHBOARD_URL } from "@/config/live-urls";
-import { useStore, type StageMode, type TwinCameraPreset } from "@/store";
+import { useStore, isLiveCourseChannel, isLiveStopActive, type StageMode, type TwinCameraPreset } from "@/store";
+import {
+  computeBilanKpis, demoCurvePath, demoTension, demoError, seriesPath, tensionY, errorY,
+  CURVE_X0, CURVE_X1, type LiveSample,
+} from "./bilan-live";
 import { buildAuthApprovedCourseComment } from "./interactive-course";
 import { DrawerShell, RadialRing, RIGHT_RAIL_ITEMS } from "./ProPrimitives";
 
@@ -391,6 +395,7 @@ export function DecisionDrawer({ onClose }: { onClose: () => void }) {
 export function SecuriteDrawer({ onClose }: { onClose: () => void }) {
   const {
     adapter, demoStopRequested, setDemoStopRequested,
+    snapshot: snap, sessionErrorMm,
     gatewayUrl, gatewayStatus, gatewayError, connectGateway, disconnectGateway, pushToast,
   } = useStore();
   const [urlInput, setUrlInput] = useState(gatewayUrl);
@@ -407,18 +412,90 @@ export function SecuriteDrawer({ onClose }: { onClose: () => void }) {
     }
   };
 
-  const cards = [
-    ["Arrêt d'urgence (E-Stop)", demoStopRequested ? "DÉCLENCHÉ (DÉMO)" : "ARMÉ · RELÂCHÉ", "0 ms coupure couple", demoStopRequested ? "ARRÊT" : "OK"],
-    ["Horloge ROS 2 (/clock)", "use_sim_time=true", "Dérive : 0,4 ms", "OK"],
-    ["Fraîcheur image RGB", "0,18 s ≤ 2,0 s", "28,7 img/s · GB10", "OK"],
-    ["Collision & Berceau 4-DOF", "Garde > 11,4 cm", "J4 & J5 retirés (URDF)", "OK"],
-    ["Erreur solveur IK 4-DOF", "0,00 mm ≤ 2,0 mm", "Trajectoire surjet OK", "OK"],
-    ["Bridge ROS 2 / Isaac Sim", isGatewayConnected ? "CONNECTÉ LIVE" : "DÉMO SIMULÉ", isGatewayConnected ? "WS /ws/twin actif" : "Prêt pour FastAPI 8000", isGatewayConnected ? "LIVE" : "ACTIF"],
+  const stopActive = isGatewayConnected ? isLiveStopActive(snap) : demoStopRequested;
+  const NA = "À recevoir";
+  const fmtN = (n: number, d = 2) => n.toFixed(d).replace(".", ",");
+  const ageFrom = (iso: string | null | undefined): number | null => {
+    if (!iso) return null;
+    const t = Date.parse(iso);
+    return Number.isNaN(t) ? null : Math.max(0, (Date.now() - t) / 1000);
+  };
+  const badgeClass = (st: string) => {
+    const base = "px-2 py-0.5 rounded-full text-[10px] font-extrabold ";
+    if (["OK", "LIVE", "ACTIF"].includes(st)) {
+      return base + "bg-[#D7F5EE] text-[#097A5C] dark:bg-[#123A36] dark:text-[#6EE7B7]";
+    }
+    if (["ARRÊT", "HORS SEUIL", "PÉRIMÉ"].includes(st)) return base + "bg-[#FBE0DD] text-[#9E211B]";
+    return base + "bg-warnbg text-warntext";
+  };
+
+  // G07 : en LIVE, chaque carte reflète uniquement ce que la passerelle a réellement transmis.
+  const stopReq = snap.stop.requested_at != null;
+  const jointsAge = ageFrom(snap.joints.stamp);
+  const camAge = ageFrom(snap.camera.timestamp_image) ?? snap.camera.age_image_s ?? null;
+  const ikErr = snap.execution.erreur_cible_mm;
+  const ikPass = snap.execution.erreur_passage_mm;
+
+  const liveCards: readonly (readonly [string, string, string, string])[] = [
+    [
+      "Arrêt d'urgence (E-Stop)",
+      !stopReq
+        ? "AUCUNE DEMANDE D'ARRÊT"
+        : snap.stop.confirmed === true
+          ? "ARRÊT CONFIRMÉ (ROS 2)"
+          : "ARRÊT DEMANDÉ · ACCUSÉ ROBOT EN ATTENTE",
+      stopReq
+        ? `Verrou point suivant : ${snap.stop.next_point_blocked ? "actif" : "levé"} · reprise auto interdite`
+        : `Statut matériel : ${NA}`,
+      !stopReq ? "OK" : snap.stop.confirmed === true ? "ARRÊT" : "ATTENTE",
+    ],
+    [
+      "Flux ROS 2 (/joint_states)",
+      jointsAge === null ? NA : jointsAge <= 3 ? "Reçu · frais" : `Périmé (${fmtN(jointsAge, 1)} s)`,
+      snap.joints.stamp ? `Horodatage ${snap.joints.stamp}` : "Aucun /joint_states reçu",
+      jointsAge === null ? "À RECEVOIR" : jointsAge <= 3 ? "OK" : "PÉRIMÉ",
+    ],
+    [
+      "Fraîcheur image RGB",
+      camAge === null ? NA : `${fmtN(camAge)} s (seuil 2,0 s)`,
+      snap.camera.fps != null ? `${fmtN(snap.camera.fps, 1)} img/s` : `Débit : ${NA}`,
+      camAge === null ? "À RECEVOIR" : camAge <= 2 ? "OK" : "PÉRIMÉ",
+    ],
+    ["Collision & Berceau 4-DOF", NA, "Aucune mesure de garde transmise", "À RECEVOIR"],
+    [
+      "Erreur solveur IK 4-DOF",
+      ikErr == null ? NA : `${fmtN(ikErr)} mm ≤ ${fmtN(sessionErrorMm, 1)} mm`,
+      ikPass != null ? `Passage ${fmtN(ikPass)} mm` : "Aucune mesure robot",
+      ikErr == null ? "À RECEVOIR" : ikErr <= sessionErrorMm ? "OK" : "HORS SEUIL",
+    ],
+  ];
+
+  const demoCards: readonly (readonly [string, string, string, string])[] = [
+    ["Arrêt d'urgence (E-Stop)", demoStopRequested ? "DÉCLENCHÉ (DÉMO)" : "ARMÉ · RELÂCHÉ", "0 ms coupure couple · Simulé", demoStopRequested ? "ARRÊT" : "OK"],
+    ["Horloge ROS 2 (/clock)", "use_sim_time=true", "Dérive : 0,4 ms · Simulé", "OK"],
+    ["Fraîcheur image RGB", "0,18 s ≤ 2,0 s", "28,7 img/s · GB10 · Simulé", "OK"],
+    ["Collision & Berceau 4-DOF", "Garde > 11,4 cm", "J4 & J5 retirés (URDF) · Simulé", "OK"],
+    ["Erreur solveur IK 4-DOF", "0,00 mm ≤ 2,0 mm", "Trajectoire surjet OK · Simulé", "OK"],
+  ];
+
+  const bridgeCard = [
+    "Bridge ROS 2 / Isaac Sim",
+    isGatewayConnected ? "CONNECTÉ LIVE" : "DÉMO SIMULÉ",
+    isGatewayConnected ? "WS /ws/twin actif" : "Prêt pour FastAPI 8000",
+    isGatewayConnected ? "LIVE" : "ACTIF",
   ] as const;
+  const cards = [...(isGatewayConnected ? liveCards : demoCards), bridgeCard];
 
   const triggerEStop = async () => {
     const res = await adapter.requestStop();
     setDemoStopRequested(true);
+    pushToast(res.reason);
+  };
+
+  const rearmLive = async () => {
+    if (!(adapter instanceof LiveAdapter)) return;
+    const res = await adapter.requestRearm();
+    if (res.sent) setDemoStopRequested(false);
     pushToast(res.reason);
   };
 
@@ -430,13 +507,13 @@ export function SecuriteDrawer({ onClose }: { onClose: () => void }) {
       subtitle="Politique fail-closed · Vérification /clock, fraîcheur image & connexion Passerelle FastAPI"
       badge={RIGHT_RAIL_ITEMS[2]!.icon}
       statusText={
-        demoStopRequested
+        stopActive
           ? "E-Stop déclenché"
           : isGatewayConnected
             ? "Passerelle FastAPI connectée"
-            : "Tous garde-fous NOMINAUX"
+            : "Garde-fous nominaux · Simulé"
       }
-      statusTone={demoStopRequested ? "danger" : "live"}
+      statusTone={stopActive ? "danger" : "live"}
       onClose={onClose}
     >
       {/* Barre de raccordement Passerelle FastAPI & Isaac Sim DGX */}
@@ -483,7 +560,7 @@ export function SecuriteDrawer({ onClose }: { onClose: () => void }) {
           <div key={t} className="rounded-2xl bg-surface/85 border border-line/70 p-3">
             <div className="flex justify-between items-center gap-1 mb-1">
               <span className="text-[11px] font-extrabold text-muted">{t}</span>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#D7F5EE] text-[#097A5C] dark:bg-[#123A36] dark:text-[#6EE7B7]">
+              <span className={badgeClass(st)}>
                 {st}
               </span>
             </div>
@@ -501,6 +578,15 @@ export function SecuriteDrawer({ onClose }: { onClose: () => void }) {
           </div>
         </div>
         <div className="flex items-center gap-2">
+          {isGatewayConnected && isLiveStopActive(snap) && (
+            <button
+              type="button"
+              onClick={() => void rearmLive()}
+              className="hud-action px-3 py-2 text-xs font-extrabold"
+            >
+              <RefreshIcon /> Réarmer (LIVE)
+            </button>
+          )}
           {demoStopRequested && !isGatewayConnected && (
             <button
               type="button"
@@ -528,6 +614,8 @@ export function SecuriteDrawer({ onClose }: { onClose: () => void }) {
 
 export function BilansDrawer({ onClose }: { onClose: () => void }) {
   const {
+    adapter,
+    localDemoActive,
     snapshot: snap,
     sutureProgress,
     twinGripper,
@@ -548,20 +636,66 @@ export function BilansDrawer({ onClose }: { onClose: () => void }) {
   const { captured, selectedId } = useVisionLive();
   const [exporting, setExporting] = useState(false);
 
-  const donePts = Math.min(sessionNbPoints, Math.max(0, Math.floor((sutureProgress / 9) * sessionNbPoints)) || sessionNbPoints);
+  const live = isLiveCourseChannel({ adapter, localDemoActive });
+  const kpis = computeBilanKpis({
+    live,
+    sutureProgress,
+    liveProgress: snap.twin?.suture_progress ?? null,
+    sessionNbPoints,
+    nbPoints: snap.execution.nb_points,
+    pointCourant: snap.execution.point_courant,
+    execStatus: snap.execution.status,
+    executing: Boolean(snap.twin?.executing),
+    erreurCibleMm: snap.execution.erreur_cible_mm,
+    erreurPassageMm: snap.execution.erreur_passage_mm,
+    incidentsCount: snap.incidents.length,
+    stopActive: isLiveStopActive(snap),
+    demoIncident: Boolean(demoIncidentType),
+    demoStop: demoStopRequested,
+  });
+
+  // Buffer glissant LIVE (≤ 40 points, 180 ms) — réinitialisé au changement de mode.
+  const [samples, setSamples] = useState<LiveSample[]>([]);
+  useEffect(() => {
+    setSamples([]);
+    if (!live) return;
+    let prev: number[] | null = null;
+    const id = window.setInterval(() => {
+      const st = useStore.getState();
+      const joints = Array.from(st.twinJoints as readonly number[]);
+      const last = prev;
+      let sum = 0;
+      let maxD = 0;
+      if (last && last.length === joints.length) {
+        joints.forEach((j, k) => {
+          const d = Math.abs(j - (last[k] ?? j));
+          sum += d;
+          maxD = Math.max(maxD, d);
+        });
+      }
+      prev = joints;
+      const err = st.snapshot.execution.erreur_cible_mm ?? st.snapshot.execution.erreur_passage_mm;
+      const b = err != null ? err / 2 : maxD / 5;
+      setSamples((s) => [...s.slice(-39), { a: Math.min(1, sum / 5), b: Math.min(1, b) }]);
+    }, 180);
+    return () => window.clearInterval(id);
+  }, [live]);
+  const moving = samples.slice(-6).some((s) => s.a > 0.02);
   const selectedPair = captured?.pairs.find((p) => p.id === selectedId) ?? captured?.pairs[0] ?? null;
 
   const buildPdf = () =>
     generateBilanPdfBlob({
       runId: snap.execution.run_id,
       cameraSource,
-      donePoints: donePts,
-      totalPoints: sessionNbPoints,
+      donePoints: kpis.done,
+      totalPoints: kpis.total,
       sutureProgress,
       gripperOpenRatio: twinGripper,
       twinJoints,
-      incidentCount: demoIncidentType ? 1 : 0,
-      eStopTriggered: demoStopRequested,
+      incidentCount: kpis.incidentCount,
+      eStopTriggered: live ? isLiveStopActive(snap) : demoStopRequested,
+      errorLabel: kpis.errorText,
+      tensionLabel: kpis.tensionText,
       gatewayConnected: gatewayStatus === "connected",
       thresholds: {
         nbPoints: sessionNbPoints,
@@ -607,45 +741,79 @@ export function BilansDrawer({ onClose }: { onClose: () => void }) {
       title="Analyse M08, Courbes & Export PDF"
       subtitle="Suivi cinématique temps réel · Export rapport A4 complet (.pdf) avec logo & image cible"
       badge={RIGHT_RAIL_ITEMS[3]!.icon}
-      statusText="Run validé · M08"
+      statusText={kpis.statusText}
+      statusTone={kpis.statusTone}
       onClose={onClose}
     >
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
         <div className="rounded-xl bg-surface/85 border border-brand/25 p-2.5 text-center">
           <div className="text-[10px] font-bold text-muted">Points réussis</div>
-          <div className="text-[13px] font-black text-brandtext">{donePts} / {sessionNbPoints} (100 %)</div>
+          <div className="text-[13px] font-black text-brandtext">{kpis.pointsText}</div>
         </div>
         <div className="rounded-xl bg-surface/85 border border-brand/25 p-2.5 text-center">
           <div className="text-[10px] font-bold text-muted">Erreur IK max</div>
-          <div className="text-[13px] font-black text-brandtext">0,25 mm</div>
+          <div className="text-[13px] font-black text-brandtext">{kpis.errorText}</div>
         </div>
         <div className="rounded-xl bg-surface/85 border border-brand/25 p-2.5 text-center">
           <div className="text-[10px] font-bold text-muted">Tension moyenne</div>
-          <div className="text-[13px] font-black text-brandtext">2,42 N</div>
+          <div className="text-[13px] font-black text-brandtext">{kpis.tensionText}</div>
         </div>
         <div className="rounded-xl bg-surface/85 border border-brand/25 p-2.5 text-center">
           <div className="text-[10px] font-bold text-muted">Incidents M07</div>
-          <div className="text-[13px] font-black text-[#097A5C]">{demoIncidentType ? "1" : "0"}</div>
+          <div className={`text-[13px] font-black ${kpis.alert ? "text-[#9E211B]" : "text-[#097A5C]"}`}>{String(kpis.incidentCount)}</div>
         </div>
       </div>
 
       <div className="rounded-2xl bg-surface/85 border border-line/70 p-3 mb-2.5">
         <div className="flex justify-between text-[11px] font-extrabold text-brandtext mb-1.5">
           <span>COURBES EN DIRECT — TENSION FIL (N) &amp; ERREUR TRAJECTOIRE (MM)</span>
-          <span className="text-muted">● Tension (N) · ● Erreur IK (mm)</span>
+          <span className="text-muted">
+            {live && (
+              <span className={`mr-2 font-extrabold ${moving ? "text-[#097A5C]" : "text-warntext"}`}>
+                {moving ? "● En direct" : "En attente de mouvement"}
+              </span>
+            )}
+            {live ? "● Activité articulaire · ● Erreur cible" : "● Tension (N) · ● Erreur IK (mm)"}
+          </span>
         </div>
         <svg viewBox="0 0 700 120" className="w-full h-24 bg-[#F3F9FA] dark:bg-[#0D2029] rounded-xl border border-line/60">
           <line x1="0" y1="30" x2="700" y2="30" stroke="rgba(16,42,52,0.12)" strokeDasharray="4 4" />
           <line x1="0" y1="60" x2="700" y2="60" stroke="rgba(16,42,52,0.12)" strokeDasharray="4 4" />
           <line x1="0" y1="90" x2="700" y2="90" stroke="rgba(16,42,52,0.12)" strokeDasharray="4 4" />
-          <path d="M 20 75 C 90 48, 150 42, 220 55 C 290 66, 350 38, 430 49 C 510 58, 590 44, 680 46" fill="none" stroke="#0D9B97" strokeWidth="3" />
-          <path d="M 20 96 C 110 92, 180 88, 250 93 C 340 97, 420 89, 510 92 C 590 95, 640 90, 680 91" fill="none" stroke="#1A73E8" strokeWidth="2.5" />
-          <circle cx="220" cy="55" r="4.5" fill="#0D9B97" />
-          <circle cx="430" cy="49" r="4.5" fill="#0D9B97" />
-          <circle cx="680" cy="46" r="4.5" fill="#0D9B97" />
-          <text x="210" y="72" fontSize="10" fill="#0B5D5B" fontWeight="bold">P1</text>
-          <text x="420" y="66" fontSize="10" fill="#0B5D5B" fontWeight="bold">P2</text>
-          <text x="668" y="63" fontSize="10" fill="#0B5D5B" fontWeight="bold">P3</text>
+          {live ? (
+            <>
+              <path d={seriesPath(samples.map((s) => s.a), (v) => 100 - v * 70)} fill="none" stroke="#0D9B97" strokeWidth="3" />
+              <path d={seriesPath(samples.map((s) => s.b), (v) => 108 - v * 30)} fill="none" stroke="#1A73E8" strokeWidth="2.5" />
+              {Array.from({ length: kpis.total }, (_, i) => {
+                const n = i + 1;
+                const x = CURVE_X0 + (n / kpis.total) * (CURVE_X1 - CURVE_X0);
+                const on = n <= kpis.done;
+                return (
+                  <g key={n}>
+                    <circle cx={x} cy={20} r={4.5} fill={on ? "#0D9B97" : "#B8C9CF"} />
+                    <text x={x - 8} y={11} fontSize="10" fill={on ? "#0B5D5B" : "#7C939C"} fontWeight="bold">P{n}</text>
+                  </g>
+                );
+              })}
+            </>
+          ) : (
+            <>
+              <path d={demoCurvePath(sutureProgress, demoTension, tensionY)} fill="none" stroke="#0D9B97" strokeWidth="3" />
+              <path d={demoCurvePath(sutureProgress, demoError, errorY)} fill="none" stroke="#1A73E8" strokeWidth="2.5" />
+              {Array.from({ length: 9 }, (_, i) => {
+                const n = i + 1;
+                const x = CURVE_X0 + (n / 9) * (CURVE_X1 - CURVE_X0);
+                const y = tensionY(demoTension(n));
+                const on = sutureProgress >= n;
+                return (
+                  <g key={n}>
+                    <circle cx={x} cy={y} r={4.5} fill={on ? "#0D9B97" : "#B8C9CF"} />
+                    <text x={x - 8} y={y - 9} fontSize="10" fill={on ? "#0B5D5B" : "#7C939C"} fontWeight="bold">P{n}</text>
+                  </g>
+                );
+              })}
+            </>
+          )}
         </svg>
       </div>
 

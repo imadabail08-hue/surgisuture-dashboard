@@ -37,7 +37,11 @@ export function observePcVision(
     stepMm: s.sessionStepMm,
     marginMm: s.sessionMarginMm,
   });
-  if (result.pairsCount === null) {
+  if (result.status !== "connected") {
+    // Caméra brute sans modèle IA connecté : ne jamais annoncer le modèle comme actif.
+    comment.title = "Caméra PC active";
+    comment.body = "Flux vidéo local affiché sur l’écran mural (en attente du modèle IA).";
+  } else if (result.pairsCount === null) {
     comment.title = "Observation de l’écran IA";
     comment.body = "La caméra PC et le modèle IA sont affichés en direct sur l’écran mural.";
   }

@@ -6,6 +6,7 @@ import asyncio
 import json
 import math
 import os
+import time
 from pathlib import Path
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -89,6 +90,25 @@ def utc_iso() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+ROS2_JOINTS_FRESH_S = 3.0  # âge max d'un /joint_states pour considérer ros2 « connecté »
+CAMERA_FRESH_S = 2.0  # âge max d'une image caméra pour une mesure fraîche (G07)
+M04_VALIDITY_S = 120  # validité d'une demande d'accord opérateur M04
+
+
+def parse_iso(ts: str | None) -> datetime | None:
+    if not ts:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def future_iso(seconds: float) -> str:
+    return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+
+
 def make_run_id() -> str:
     now = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
     return f"run-{now}-{uuid.uuid4().hex[:4]}"
@@ -126,7 +146,17 @@ def make_default_snapshot() -> SurgiSnapshot:
 class GatewayState:
     """Orchestre l'état live, le contrôle jumeau numérique et les garde-fous (S5-11, S7-14)."""
 
-    def __init__(self) -> None:
+    def __init__(self, simulate: bool | None = None) -> None:
+        # Règle G07 : les valeurs de démonstration (0,25 mm, ouvertures…) ne sont injectées
+        # qu'en mode simulateur EXPLICITE (simulate=True ou SURGISUTURE_SIMULATE=1).
+        self.simulate: bool = (
+            simulate
+            if simulate is not None
+            else os.getenv("SURGISUTURE_SIMULATE", "").strip().lower() in ("1", "true", "yes", "on")
+        )
+        self._last_joint_states_mono: float | None = None
+        self._last_measure: dict[str, Any] | None = None
+        self._stop_run_id: str | None = None
         self.snap: SurgiSnapshot = make_default_snapshot()
         self._listeners: set[Callable[[SurgiSnapshot], Awaitable[None]]] = set()
         self._robot_listeners: set[Callable[[dict[str, Any]], Awaitable[None]]] = set()
@@ -148,6 +178,7 @@ class GatewayState:
         return lambda: self._listeners.discard(cb)
 
     async def broadcast(self) -> None:
+        self.refresh_ros2_freshness()
         snap = self.snap.model_copy(deep=True)
         for cb in list(self._listeners):
             try:
@@ -171,12 +202,22 @@ class GatewayState:
                 self._robot_listeners.discard(cb)
 
     async def on_robot_connected(self) -> None:
-        self._set_conn("ros2", "live", "connecte", f"Robot ROS 2 connecté via WebSocket ({self.robot_client_count})")
+        # P0-4 : l'ouverture du socket ne suffit pas ; ros2 reste en attente d'un /joint_states frais.
+        if self.ros2_joints_fresh():
+            self._set_conn("ros2", "live", "connecte", f"joint_states frais ({self.robot_client_count} client(s))")
+        else:
+            self._set_conn(
+                "ros2",
+                "live",
+                "hors_ligne_demo",
+                f"Client robot connecté ({self.robot_client_count}) · en attente de /joint_states frais",
+            )
         self._record_journal(f"Client WebSocket robot connecté ({self.robot_client_count})")
         await self.broadcast()
 
     async def on_robot_disconnected(self) -> None:
         if self.robot_client_count == 0:
+            self._last_joint_states_mono = None
             self._set_conn("ros2", "demo", "hors_ligne_demo", "Robot ROS 2 déconnecté")
             self._record_journal("Client WebSocket robot déconnecté")
             await self.broadcast()
@@ -199,6 +240,14 @@ class GatewayState:
     async def apply_robot_stitch_done(self, payload: RobotStitchDonePayload) -> SurgiSnapshot:
         ex = self.snap.execution
         ex.status = payload.status
+        if payload.erreur_cible_mm is not None or payload.erreur_passage_mm is not None:
+            # Mesure robot horodatée (G07) : seule source de vérité des erreurs en LIVE.
+            self._last_measure = {
+                "mono": time.monotonic(),
+                "at": utc_iso(),
+                "run_id": ex.run_id,
+                "stitch_id": payload.stitch_id or ex.stitch_id,
+            }
         if payload.erreur_cible_mm is not None:
             ex.erreur_cible_mm = payload.erreur_cible_mm
         if payload.erreur_passage_mm is not None:
@@ -218,7 +267,20 @@ class GatewayState:
         return self.snap
 
     async def apply_robot_stop_confirmed(self, payload: RobotStopConfirmedPayload) -> SurgiSnapshot:
-        self.snap.stop.confirmed = payload.confirmed
+        """Accusé d'arrêt matériel (/ws/robot) : seul chemin qui peut passer stop.confirmed à True (M07)."""
+        stop = self.snap.stop
+        if stop.requested_at is None:
+            self._record_journal("Accusé d'arrêt ROS 2 ignoré : aucune demande d'arrêt en cours (non corrélé)")
+            await self.broadcast()
+            return self.snap
+        ack_run = getattr(payload, "run_id", None)
+        if ack_run and self._stop_run_id and ack_run != self._stop_run_id:
+            self._record_journal(
+                f"Accusé d'arrêt ROS 2 ignoré : run_id {ack_run} ≠ {self._stop_run_id} (non corrélé)"
+            )
+            await self.broadcast()
+            return self.snap
+        stop.confirmed = bool(payload.confirmed)
         self.snap.execution.arm_state_label = (
             "ARRÊT CONFIRMÉ (ROS 2)" if payload.confirmed else "ARRÊT NON CONFIRMÉ"
         )
@@ -272,7 +334,7 @@ class GatewayState:
             self._stitch_task.cancel()
         run_id = make_run_id()
         now = utc_iso()
-        expire_a = (datetime.now(timezone.utc) + timedelta(seconds=120)).isoformat().replace("+00:00", "Z")
+        expire_a = future_iso(M04_VALIDITY_S)
         self.snap.execution = ExecutionState(
             run_id=run_id,
             stitch_id=1,
@@ -379,7 +441,6 @@ class GatewayState:
                 unit="deg",
                 stamp=utc_iso(),
             )
-            self._set_conn("ros2", "live", "connecte", "Jumeau numérique ROS 2 actif")
         if cmd.gripper is not None:
             self.snap.twin.gripper = cmd.gripper
         if cmd.suture_progress is not None:
@@ -443,7 +504,19 @@ class GatewayState:
             self.snap.twin.suture_progress = payload.suture_progress
         if payload.arm_state_label is not None:
             self.snap.execution.arm_state_label = payload.arm_state_label
-        self._set_conn("ros2", "live", "connecte", f"joint_states ({payload.unit})")
+        # P0-4 : « connecté » uniquement si ce /joint_states est frais (âge <= 3 s).
+        stamp_dt = parse_iso(payload.stamp)
+        age_s = max(0.0, (datetime.now(timezone.utc) - stamp_dt).total_seconds()) if stamp_dt else 0.0
+        if age_s <= ROS2_JOINTS_FRESH_S:
+            self._last_joint_states_mono = time.monotonic() - age_s
+            self._set_conn("ros2", "live", "connecte", f"joint_states frais ({payload.unit})")
+        else:
+            self._set_conn(
+                "ros2",
+                "live",
+                "hors_ligne_demo",
+                f"joint_states périmé ({age_s:.1f} s) · en attente de /joint_states frais",
+            )
         await self.broadcast()
         return self.snap
 
@@ -492,6 +565,22 @@ class GatewayState:
             raise ValueError("Portée stricte M04 violée : run_id ou stitch_id différent de la session courante.")
 
         norm_decision = "refus" if payload.decision == "refuse" else payload.decision
+        expired_on_receipt = False
+        if norm_decision == "autorise":
+            # P0-2 : une décision M04 ne lève JAMAIS le verrou d'arrêt ; seul /api/rearm le fait.
+            if self.snap.stop.next_point_blocked:
+                self._record_journal(
+                    "Décision M04 « autorise » refusée : point suivant bloqué (arrêt d'urgence) · réarmement explicite requis"
+                )
+                await self.broadcast()
+                raise PermissionError(
+                    "Autorisation M04 refusée : point suivant bloqué (arrêt d'urgence). "
+                    "Réarmement explicite requis (POST /api/rearm)."
+                )
+            # P0-2 : expiration vérifiée côté serveur à la réception.
+            if self._auth_expired():
+                norm_decision = "expire"
+                expired_on_receipt = True
         now = utc_iso()
         self.snap.auth.decision = norm_decision  # type: ignore[assignment]
         self.snap.auth.operateur = payload.operateur
@@ -501,12 +590,10 @@ class GatewayState:
         if norm_decision == "autorise":
             self.snap.auth.authorized_run_id = ex.run_id
             self.snap.auth.authorized_stitch_id = ex.stitch_id
-            self.snap.stop.next_point_blocked = False
             ex.step = f"Point {ex.stitch_id} autorisé · prêt pour exécution (M05)"
         elif norm_decision == "refus":
             self.snap.auth.authorized_run_id = None
             self.snap.auth.authorized_stitch_id = None
-            self.snap.stop.next_point_blocked = True
             ex.step = f"Point {ex.stitch_id} refusé par l'opérateur"
             await self._append_incident(
                 IncidentPayload(
@@ -520,7 +607,6 @@ class GatewayState:
         elif norm_decision == "expire":
             self.snap.auth.authorized_run_id = None
             self.snap.auth.authorized_stitch_id = None
-            self.snap.stop.next_point_blocked = True
             ex.step = f"Autorisation expirée (delai_depasse) · point {ex.stitch_id}"
             await self._append_incident(
                 IncidentPayload(
@@ -550,13 +636,15 @@ class GatewayState:
                     "auth_key": self.snap.auth.auth_key,
                 },
             )
+        if expired_on_receipt:
+            raise ValueError("Accord M04 expiré (expire_a dépassé côté serveur) : exécution refusée.")
         return self.snap
 
     async def execute_authorized_stitch(self, duration_s: float = 3.6) -> SurgiSnapshot:
         """Exécute UN point dans le jumeau numérique UNIQUEMENT si M04 autorise ce run_id + stitch_id (S5-11)."""
         ex = self.snap.execution
         auth = self.snap.auth
-        if self.snap.stop.requested_at is not None and self.snap.stop.next_point_blocked:
+        if self.snap.stop.requested_at is not None or self.snap.stop.next_point_blocked:
             raise PermissionError("Arrêt d'urgence actif : reprise automatique interdite (S7-14).")
         if (
             auth.decision != "autorise"
@@ -564,6 +652,25 @@ class GatewayState:
             or auth.authorized_stitch_id != ex.stitch_id
         ):
             raise PermissionError("Accord opérateur M04 requis pour ce run_id et stitch_id exact (S5-11).")
+        # P0-2 : expiration revérifiée côté serveur à la consommation de l'accord.
+        if self._auth_expired():
+            auth.decision = "expire"  # type: ignore[assignment]
+            ex.authorization = "expire"  # type: ignore[assignment]
+            auth.authorized_run_id = None
+            auth.authorized_stitch_id = None
+            ex.step = f"Autorisation expirée avant exécution · point {ex.stitch_id}"
+            await self._append_incident(
+                IncidentPayload(
+                    type="delai_depasse",
+                    gravite="avertissement",
+                    motif="Accord M04 expiré avant exécution (vérifié côté serveur)",
+                    action_conseillee="Relancer une demande M04 pour ce point.",
+                    stitch_id=ex.stitch_id,
+                )
+            )
+            self._record_journal(f"Exécution refusée : accord M04 expiré (stitch_id={ex.stitch_id})")
+            await self.broadcast()
+            raise PermissionError("Accord M04 expiré côté serveur : exécution refusée.")
         if self._stitch_task and not self._stitch_task.done():
             raise RuntimeError("Une exécution de point est déjà en cours.")
 
@@ -573,7 +680,12 @@ class GatewayState:
         ex.status = None
         ex.arm_state_label = "Suture en cours (jumeau numérique)"
         self.snap.twin.executing = True
-        self._set_conn("ros2", "live", "connecte", "Exécution trajectoire point")
+        if not self.simulate:
+            # G07 : pas de mesure périmée d'un point précédent ; seules les mesures robot fraîches comptent.
+            ex.erreur_cible_mm = None
+            ex.erreur_passage_mm = None
+            ex.ouverture_avant_mm = None
+            ex.ouverture_apres_mm = None
         self._record_journal(f"Début exécution stitch_id={ex.stitch_id}")
         await self.broadcast()
         pair = next((p for p in self.snap.pairs.pairs if p.stitch_id == ex.stitch_id), None)
@@ -634,6 +746,7 @@ class GatewayState:
                     ex.point_courant += 1
                     ex.stitch_id = ex.point_courant
                     self.snap.auth.decision = "en_attente"
+                    self.snap.auth.expire_a = future_iso(M04_VALIDITY_S)
                     ex.authorization = "en_attente"
                 else:
                     ex.point_status = "termine"
@@ -660,9 +773,10 @@ class GatewayState:
         self.snap.execution.status = "annule"
         self.snap.execution.step = "Arrêt d'urgence activé · point suivant bloqué (S7-13)"
         self.snap.execution.arm_state_label = "ARRÊT DEMANDÉ"
+        self._stop_run_id = self.snap.execution.run_id
         self.snap.stop = StopState(
             requested_at=now,
-            confirmed=None,  # confirmation attendue côté ROS 2 matériel (S7-12/S7-16)
+            confirmed=False,  # P0-1 : False tant qu'aucun accusé robot corrélé (/ws/robot stop_confirmed)
             next_point_blocked=True,
             auto_resume_allowed=False,
         )
@@ -688,6 +802,128 @@ class GatewayState:
                 },
             }
         )
+        return self.snap
+
+    # --- Garde-fous : fraîcheur ROS 2, expiration M04, mesures LIVE (G07), réarmement ---
+
+    def ros2_joints_fresh(self) -> bool:
+        t = self._last_joint_states_mono
+        return t is not None and (time.monotonic() - t) <= ROS2_JOINTS_FRESH_S
+
+    def refresh_ros2_freshness(self) -> bool:
+        """Repasse ros2 « en attente » si le dernier /joint_states est périmé. Retourne True si changé."""
+        conn = next((c for c in self.snap.connections if c.id == "ros2"), None)
+        if conn is None or conn.state != "connecte" or self.ros2_joints_fresh():
+            return False
+        if self.robot_client_count > 0:
+            self._set_conn("ros2", "live", "hors_ligne_demo", "Robot connecté · en attente de /joint_states frais (> 3 s)")
+        else:
+            self._set_conn("ros2", "demo", "hors_ligne_demo", "joint_states périmé (> 3 s)")
+        return True
+
+    def _auth_expired(self) -> bool:
+        expire_a = self.snap.auth.expire_a
+        if not expire_a:
+            return False
+        dt = parse_iso(expire_a)
+        if dt is None:
+            return True  # fail-closed : date illisible = expirée
+        return datetime.now(timezone.utc) >= dt
+
+    def _camera_age_s(self) -> float | None:
+        cam = self.snap.camera
+        ts = parse_iso(cam.timestamp_image)
+        if ts is None or cam.state != "connecte":
+            return None
+        return max(0.0, (datetime.now(timezone.utc) - ts).total_seconds())
+
+    def _live_observation(self, stitch_id: int) -> dict[str, Any]:
+        """WF01 #06 en LIVE : uniquement des valeurs réellement reçues (caméra fraîche + IA)."""
+        cam = self.snap.camera
+        obs = self.snap.observation
+        age = self._camera_age_s()
+        fresh = age is not None and age <= CAMERA_FRESH_S
+        ai_ok = fresh and obs.valid is True
+        edges: dict[str, bool | None] = {"A": True, "B": True} if ai_ok else {"A": None, "B": None}
+        self.workflow_status["01"] = "valide" if ai_ok else "mesure_non_recue"
+        return {
+            "run_id": self.snap.execution.run_id,
+            "stitch_id": stitch_id,
+            "obs_key": obs.obs_key,
+            "image_ref": cam.image_ref,
+            "edges": edges,
+            "stream_ok": fresh,
+            "timestamp": cam.timestamp_image,
+            "timestamp_image": cam.timestamp_image,
+            "bord_A": edges["A"],
+            "bord_B": edges["B"],
+            "flux_actif": fresh,
+            "calibrated": bool(cam.calibration_id),
+            "calibration_id": cam.calibration_id,
+            "source": cam.source,
+            "age_image_s": round(age, 2) if age is not None else None,
+            "valide": ai_ok,
+            "statut": "ok" if ai_ok else "mesure_non_recue",
+        }
+
+    def _live_reobserve(self, stitch_id: int) -> dict[str, Any]:
+        """WF03 #11 en LIVE : aucune ouverture inventée ; valide=False sans mesure fraîche."""
+        cam = self.snap.camera
+        ex = self.snap.execution
+        obs = self.snap.observation
+        age = self._camera_age_s()
+        fresh = age is not None and age <= CAMERA_FRESH_S
+        m = self._last_measure
+        measured = bool(m and m["run_id"] == ex.run_id and m["stitch_id"] == stitch_id)
+        opening_after = ex.ouverture_apres_mm if measured else None
+        valide = bool(fresh and opening_after is not None and obs.valid is True)
+        edges: dict[str, bool | None] = {"A": True, "B": True} if (fresh and obs.valid is True) else {"A": None, "B": None}
+        return {
+            "run_id": ex.run_id,
+            "stitch_id": stitch_id,
+            "image_ref": cam.image_ref,
+            "edges": edges,
+            "stream_ok": fresh,
+            "timestamp": cam.timestamp_image,
+            "timestamp_image": cam.timestamp_image,
+            "calibration_id": cam.calibration_id,
+            "opening_after_mm": opening_after,
+            "nb_points": ex.nb_points,
+            "age_image_s": round(age, 2) if age is not None else None,
+            "valide": valide,
+            "statut": "ok" if valide else "mesure_non_recue",
+        }
+
+    async def rearm(self, operateur: str = "op_demo", force: bool = False) -> SurgiSnapshot:
+        """Réarmement explicite et séparé (P0-2) : seul moyen de lever le verrou posé par un arrêt M07."""
+        stop = self.snap.stop
+        if stop.requested_at is None and not stop.next_point_blocked:
+            raise ValueError("Aucun arrêt d'urgence à réarmer.")
+        was_confirmed = stop.confirmed is True
+        if not was_confirmed and not force:
+            raise ValueError(
+                "Réarmement refusé : accusé d'arrêt robot (ROS 2) non reçu (confirmed != true). "
+                "Utiliser force=true uniquement après vérification matérielle."
+            )
+        ex = self.snap.execution
+        self.snap.stop = StopState(
+            requested_at=None,
+            confirmed=None,
+            next_point_blocked=False,
+            auto_resume_allowed=False,
+        )
+        self._stop_run_id = None
+        # Un nouvel accord M04 est exigé : l'ancien est invalidé.
+        self.snap.auth.decision = "en_attente"
+        self.snap.auth.authorized_run_id = None
+        self.snap.auth.authorized_stitch_id = None
+        self.snap.auth.expire_a = future_iso(M04_VALIDITY_S)
+        ex.authorization = "en_attente"
+        ex.arm_state_label = "Réarmé · en attente d'un nouvel accord M04"
+        ex.step = f"Réarmement opérateur · point {ex.stitch_id} en attente d'accord (M04)"
+        suffix = "" if was_confirmed else " (FORCÉ sans accusé robot)"
+        self._record_journal(f"RÉARMEMENT explicite par {operateur}{suffix}")
+        await self.broadcast()
         return self.snap
 
     async def _append_incident(self, payload: IncidentPayload) -> None:
@@ -785,6 +1021,9 @@ class GatewayState:
         self.snap.auth.authorized_run_id = None
         self.snap.auth.authorized_stitch_id = None
         self.snap.auth.reply_url = None
+        self.snap.auth.expire_a = future_iso(M04_VALIDITY_S)
+        if self.snap.stop.requested_at is None:
+            self.snap.stop = StopState(requested_at=None, confirmed=None, next_point_blocked=False)
 
         self.workflow_status["01"] = "actif"
         self._set_conn("automation", "live", "connecte", "WF01 Annonce reçue")
@@ -794,6 +1033,8 @@ class GatewayState:
 
     def get_f_automation_observation(self, stitch_id: int = 1) -> dict[str, Any]:
         """WF01 #06 Lire observation : retourne exactement les champs lus par Contrôler qualité (Hajar)."""
+        if not self.simulate:
+            return self._live_observation(stitch_id)
         cam = self.snap.camera
         obs = self.snap.observation
         ts = cam.timestamp_image or utc_iso()
@@ -890,35 +1131,78 @@ class GatewayState:
         if (target_run, target_stitch) in self.stitches_done:
             raise RuntimeError(f"Garde anti-rejeu : point {target_stitch} déjà terminé pour {target_run}.")
 
+        t0 = time.monotonic()
         await self.execute_authorized_stitch(duration_s=payload.duration_s)
         if self._stitch_task and not self._stitch_task.done():
             await self._stitch_task
 
         self.stitches_done.add((target_run, target_stitch))
-        ex.erreur_cible_mm = ex.erreur_cible_mm if ex.erreur_cible_mm is not None else 0.25
-        ex.erreur_passage_mm = ex.erreur_passage_mm if ex.erreur_passage_mm is not None else 0.19
-        ex.ouverture_avant_mm = ex.ouverture_avant_mm if ex.ouverture_avant_mm is not None else 3.8
         ex.duree_s = ex.duree_s if ex.duree_s is not None else round(payload.duration_s, 2)
-        self.workflow_status["03"] = "termine"
+
+        if self.simulate:
+            # Mode simulateur EXPLICITE uniquement : valeurs de démonstration.
+            ex.erreur_cible_mm = ex.erreur_cible_mm if ex.erreur_cible_mm is not None else 0.25
+            ex.erreur_passage_mm = ex.erreur_passage_mm if ex.erreur_passage_mm is not None else 0.19
+            ex.ouverture_avant_mm = ex.ouverture_avant_mm if ex.ouverture_avant_mm is not None else 3.8
+            self.workflow_status["03"] = "termine"
+            await self.broadcast()
+            return {
+                "ok": True,
+                "run_id": target_run,
+                "stitch_id": target_stitch,
+                "statut": ex.status or "termine",
+                "status": ex.status or "termine",
+                "collision": False,
+                "arret_confirme": True,
+                "resultat": "succes",
+                "valide": True,
+                "simule": True,
+                "erreur_cible_mm": ex.erreur_cible_mm,
+                "erreur_passage_mm": ex.erreur_passage_mm,
+                "duree_s": ex.duree_s,
+                "opening_before_mm": ex.ouverture_avant_mm,
+                "ouverture_avant_mm": ex.ouverture_avant_mm,
+            }
+
+        # LIVE (G07) : seules les mesures robot reçues pendant/après cette exécution comptent.
+        m = self._last_measure
+        fresh = bool(
+            m and m["run_id"] == target_run and m["stitch_id"] == target_stitch and m["mono"] >= t0
+        )
+        if fresh:
+            status = ex.status or "termine"
+            erreur_cible, erreur_passage, ouverture = ex.erreur_cible_mm, ex.erreur_passage_mm, ex.ouverture_avant_mm
+            resultat = "succes" if status == "termine" else "echec"
+            valide = status == "termine" and erreur_cible is not None
+        else:
+            status = "mesure_non_recue"
+            erreur_cible = erreur_passage = ouverture = None
+            resultat = "en_attente"
+            valide = False
+        self.workflow_status["03"] = "termine" if fresh else "mesure_non_recue"
         await self.broadcast()
         return {
             "ok": True,
             "run_id": target_run,
             "stitch_id": target_stitch,
-            "statut": ex.status or "termine",
-            "status": ex.status or "termine",
-            "collision": False,
-            "arret_confirme": True,
-            "resultat": "succes",
-            "erreur_cible_mm": ex.erreur_cible_mm,
-            "erreur_passage_mm": ex.erreur_passage_mm,
+            "statut": status,
+            "status": status,
+            "collision": None,
+            "arret_confirme": self.snap.stop.confirmed is True,
+            "resultat": resultat,
+            "valide": valide,
+            "mesure_fraiche": fresh,
+            "erreur_cible_mm": erreur_cible,
+            "erreur_passage_mm": erreur_passage,
             "duree_s": ex.duree_s,
-            "opening_before_mm": ex.ouverture_avant_mm,
-            "ouverture_avant_mm": ex.ouverture_avant_mm,
+            "opening_before_mm": ouverture,
+            "ouverture_avant_mm": ouverture,
         }
 
     def get_f_automation_reobserve(self, stitch_id: int = 1) -> dict[str, Any]:
         """WF03 #11 Réobserver : retourne exactement les champs lus par Contrôler réobservation (Hajar)."""
+        if not self.simulate:
+            return self._live_reobserve(stitch_id)
         cam = self.snap.camera
         ex = self.snap.execution
         opening_after = round(max(0.4, 3.8 - stitch_id * 1.1), 2)
@@ -943,15 +1227,19 @@ class GatewayState:
         """WF04 #04 Demander l'arrêt : déclenche l'arrêt d'urgence et confirme pour Contrôler arrêt."""
         reason = payload.motif or "Arrêt demandé par Workflow 04 (M07)"
         await self.trigger_emergency_stop(reason=reason)
-        self.snap.stop.confirmed = True
-        self.workflow_status["04"] = "arret_confirme"
-        self._record_journal("Arrêt confirmé pour WF04 Contrôler arrêt (M07)")
+        # P0-1 : plus d'auto-confirmation ; confirmed reste False jusqu'à l'accusé robot corrélé.
+        confirmed = self.snap.stop.confirmed is True
+        self.workflow_status["04"] = "arret_confirme" if confirmed else "arret_demande_sans_accuse"
+        self._record_journal(
+            "Arrêt WF04 (M07) demandé · accusé robot " + ("reçu" if confirmed else "non reçu (confirmed=false)")
+        )
         await self.broadcast()
         return {
             "ok": True,
             "run_id": self.snap.execution.run_id,
             "stitch_id": payload.stitch_id or self.snap.execution.stitch_id,
-            "arret_confirme": True,
+            "arret_confirme": confirmed,
+            "statut": "arret_confirme" if confirmed else "en_attente_accuse_robot",
             "requested_at": self.snap.stop.requested_at,
             "next_point_blocked": self.snap.stop.next_point_blocked,
             "auto_resume_allowed": self.snap.stop.auto_resume_allowed,

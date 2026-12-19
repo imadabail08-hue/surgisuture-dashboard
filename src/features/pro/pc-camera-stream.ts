@@ -82,8 +82,10 @@ type InferenceState = {
   status: "off" | "waiting" | "connected" | "unavailable";
   pairsCount: number | null;
   fps: number | null;
+  /** Horodatage (Date.now) de la dernière vraie image annotée reçue ; null si aucune. */
+  updatedAt: number | null;
 };
-let inference: InferenceState = { image: null, status: "off", pairsCount: null, fps: null };
+let inference: InferenceState = { image: null, status: "off", pairsCount: null, fps: null, updatedAt: null };
 const inferenceListeners = new Set<() => void>();
 export const getPcInference = () => inference;
 function subscribeInference(listener: () => void) {
@@ -99,7 +101,9 @@ function showResult(
   if (inference.image === image && inference.status === status &&
       inference.pairsCount === pairsCount && inference.fps === fps) return;
   if (inference.image && inference.image !== image) inference.image.close();
-  inference = { image, status, pairsCount, fps };
+  // updatedAt n'avance que pour une NOUVELLE image annotée (pas pour un 204 qui réutilise la dernière).
+  const updatedAt = image ? (image !== inference.image ? Date.now() : inference.updatedAt) : null;
+  inference = { image, status, pairsCount, fps, updatedAt };
   inferenceListeners.forEach(listener => listener());
 }
 
