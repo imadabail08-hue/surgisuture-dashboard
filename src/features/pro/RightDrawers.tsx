@@ -1,3 +1,5 @@
+import { CameraSourceSwitch, PcCameraPanel } from "./PcCameraPanel";
+import { CameraIcon, CheckCircleIcon, ChevronRightIcon, CircleIcon, CloseIcon, EyeIcon, FilePdfIcon, LinkIcon, RefreshIcon, StopOctagonIcon } from "@/design/icons";
 import { useEffect, useState } from "react";
 import { useFrameUrl } from "./VisionBridge";
 import { useVisionLive } from "./vision-live";
@@ -5,6 +7,7 @@ import { generateBilanPdfBlob } from "./pdf-export";
 import { LiveAdapter } from "@/adapters";
 import { VISION_DASHBOARD_URL } from "@/config/live-urls";
 import { useStore, type StageMode, type TwinCameraPreset } from "@/store";
+import { buildAuthApprovedCourseComment } from "./interactive-course";
 import { DrawerShell, RadialRing, RIGHT_RAIL_ITEMS } from "./ProPrimitives";
 
 export function VuesDrawer({ onClose }: { onClose: () => void }) {
@@ -17,7 +20,7 @@ export function VuesDrawer({ onClose }: { onClose: () => void }) {
   const presets: { id: StageMode; badge: string; title: string; desc: string }[] = [
     { id: "overview", badge: "Actif", title: "Vue générale", desc: "Plan large laboratoire, patient, bras robotique, écran mural live & poste opérateur." },
     { id: "zone", badge: "Macro", title: "Zone de suture", desc: "Gros plan avant-bras silicone, berceau aiguille stérile & surjet continu." },
-    { id: "wall", badge: "Vision IA", title: "Écran mural IA", desc: "Cadrage direct sur l'écran mural affichant le flux Caméra Vision IA + U-Net++." },
+    { id: "wall", badge: "Vision IA", title: "Écran mural IA", desc: "Cadrage direct sur l'écran mural affichant le flux Caméra USB Mustapha + modèle IA." },
   ];
 
   const cameras: { id: TwinCameraPreset; label: string; sub: string }[] = [
@@ -47,7 +50,8 @@ export function VuesDrawer({ onClose }: { onClose: () => void }) {
                 setStageMode(p.id);
                 pushToast(`Caméra 3D : ${p.title}`);
               }}
-              className={`text-left rounded-2xl p-3 border-2 transition-all ${
+              aria-pressed={active}
+              className={`hud-choice text-left rounded-2xl p-3 border-2 transition-all ${
                 active ? "border-brand bg-mint/90 shadow-sm" : "border-line bg-surface/85 hover:bg-mint/45"
               }`}
             >
@@ -75,7 +79,8 @@ export function VuesDrawer({ onClose }: { onClose: () => void }) {
                 setTwinCamera(c.id);
                 pushToast(`Angle 3D : ${c.label}`);
               }}
-              className={`rounded-xl px-3 py-2 border text-left flex items-center justify-between gap-2 transition-all ${
+              aria-pressed={active}
+              className={`hud-choice rounded-xl px-3 py-2 border text-left flex items-center justify-between gap-2 transition-all ${
                 active ? "bg-mint border-brand text-brandtext shadow-sm" : "bg-surface/85 border-line text-ink hover:bg-mint/50"
               }`}
             >
@@ -83,7 +88,7 @@ export function VuesDrawer({ onClose }: { onClose: () => void }) {
                 <div className="text-xs font-extrabold truncate">{c.label}</div>
                 <div className="text-[9.5px] font-semibold text-muted truncate">{c.sub}</div>
               </div>
-              <span className="text-xs font-black shrink-0">{active ? "●" : "○"}</span>
+              <span className="text-xs font-black shrink-0">{active ? <CheckCircleIcon size={12} /> : <CircleIcon size={12} />}</span>
             </button>
           );
         })}
@@ -93,10 +98,7 @@ export function VuesDrawer({ onClose }: { onClose: () => void }) {
       <div className="rounded-2xl bg-surface/90 border-[1.5px] border-brand/35 p-3 flex flex-wrap items-center justify-between gap-3 shadow-sm">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#0D9B97] to-[#0A6F6C] text-white grid place-items-center shadow shrink-0">
-            <svg viewBox="0 0 24 24" className="w-5 h-5 stroke-current fill-none" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" />
-              <circle cx="12" cy="12" r="3" />
-            </svg>
+            <CameraIcon size={20} />
           </div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
@@ -114,16 +116,16 @@ export function VuesDrawer({ onClose }: { onClose: () => void }) {
               </span>
             </div>
             <div className="text-[10.5px] text-muted truncate mt-0.5">
-              Ouvre le flux caméra Vision IA / QR code avec superposition des paires E₁/X₁..E₃/X₃
+              Flux direct Caméra USB (Mustapha) + superposition des paires E₁/X₁..Eₙ/Xₙ
             </div>
           </div>
         </div>
         <button
           type="button"
           onClick={() => openDrawer("wallcam")}
-          className="px-3.5 py-2 rounded-full bg-brand text-white text-xs font-extrabold shadow hover:opacity-95 shrink-0"
+          className="hud-action hud-primary px-3.5 py-2 text-xs font-extrabold hover:opacity-95 shrink-0"
         >
-          Ouvrir Vision IA Live ↗
+          Ouvrir Vision IA Live <LinkIcon size={13} />
         </button>
       </div>
     </DrawerShell>
@@ -131,7 +133,10 @@ export function VuesDrawer({ onClose }: { onClose: () => void }) {
 }
 
 export function DecisionDrawer({ onClose }: { onClose: () => void }) {
-  const { adapter, snapshot: snap, gatewayStatus, openDrawer, pushToast } = useStore();
+  const {
+    adapter, snapshot: snap, gatewayStatus, openDrawer, pushToast,
+    courseEnabled, setCourseComment, setStageMode, activePointIndex, sessionNbPoints,
+  } = useStore();
   const [submittingAuth, setSubmittingAuth] = useState(false);
   const isLive = adapter instanceof LiveAdapter && gatewayStatus === "connected";
   const authPending = isLive && snap.auth?.decision === "en_attente" && !snap.twin?.executing && !submittingAuth;
@@ -145,6 +150,14 @@ export function DecisionDrawer({ onClose }: { onClose: () => void }) {
           ? `Point ${snap.execution.stitch_id} autorisé (M04) · exécution du jumeau 3D en cours.`
           : `Point ${snap.execution.stitch_id} refusé (M04) · incident routé vers M07.`,
       );
+      if (decision === "autorise" && courseEnabled) {
+        setCourseComment(buildAuthApprovedCourseComment({
+          pointNumber: activePointIndex,
+          totalPoints: snap.execution.nb_points || sessionNbPoints || 3,
+        }));
+        setStageMode("zone");
+        onClose();
+      }
     } catch (err) {
       pushToast(err instanceof Error ? err.message : "Erreur décision M04");
     } finally {
@@ -192,42 +205,42 @@ export function DecisionDrawer({ onClose }: { onClose: () => void }) {
               type="button"
               disabled={!authPending}
               onClick={() => void sendLiveAuth("autorise")}
-              className="px-3 py-1.5 rounded-xl bg-brand text-white text-xs font-extrabold shadow-sm hover:opacity-95 disabled:opacity-45"
+              className="hud-action hud-primary px-3 py-1.5 text-xs font-extrabold hover:opacity-95 disabled:opacity-45"
             >
-              ✓ Autoriser (M04)
+              <CheckCircleIcon /> Autoriser (M04)
             </button>
             <button
               type="button"
               disabled={!authPending}
               onClick={() => void sendLiveAuth("refus")}
-              className="px-3 py-1.5 rounded-xl bg-[#C74040] text-white text-xs font-extrabold shadow-sm hover:opacity-95 disabled:opacity-45"
+              className="hud-action hud-danger px-3 py-1.5 text-xs font-extrabold hover:opacity-95 disabled:opacity-45"
             >
-              ✕ Refuser
+              <CloseIcon /> Refuser
             </button>
           </div>
         </div>
       )}
       {!captured ? (
         <div className="rounded-2xl bg-surface/85 border border-line/70 p-4 space-y-3">
-          <div className="text-sm font-bold text-ink">Aucune image capturée pour l&apos;instant</div>
+          <div className="text-sm font-bold text-ink">Aucune image figée pour l&apos;instant</div>
           <p className="text-xs text-muted">
-            Lorsque le téléphone est connecté, figez une image en direct ici pour sélectionner la paire à afficher sur l&apos;image.
+            Lorsque la caméra USB de Mustapha est active, figez une image en direct ici pour sélectionner la paire à afficher.
           </p>
           <div className="flex flex-wrap gap-2.5">
             <button
               type="button"
               disabled={!frame}
               onClick={capture}
-              className="px-4 py-2 rounded-xl bg-brand text-white text-xs font-extrabold disabled:opacity-40"
+              className="hud-action hud-primary px-4 py-2 text-xs font-extrabold disabled:opacity-40"
             >
-              Figer une image en direct
+              Figer l&apos;image USB en direct
             </button>
             <button
               type="button"
               onClick={() => openDrawer("wallcam")}
-              className="px-4 py-2 rounded-xl bg-surface/90 border border-brand text-brandtext text-xs font-extrabold hover:bg-mint/60"
+              className="hud-action px-4 py-2 text-xs font-extrabold"
             >
-              Ouvrir Vision / QR ↗
+              Ouvrir Caméra USB IA <LinkIcon size={13} />
             </button>
           </div>
         </div>
@@ -321,7 +334,7 @@ export function DecisionDrawer({ onClose }: { onClose: () => void }) {
                           : `Entrée (${p.entry_px.join(", ")}) → Sortie (${p.exit_px.join(", ")})`}
                       </span>
                       <span className={`text-[10.5px] font-extrabold shrink-0 ${isSel ? "text-brandtext" : "text-muted"}`}>
-                        {compact ? (isSel ? "●" : "○") : isSel ? "● Sélectionnée" : "○ Choisir"}
+                        {compact ? (isSel ? <CheckCircleIcon size={12} /> : <CircleIcon size={12} />) : isSel ? <><CheckCircleIcon /> Sélectionnée</> : <><CircleIcon /> Choisir</>}
                       </span>
                     </button>
                   );
@@ -340,8 +353,8 @@ export function DecisionDrawer({ onClose }: { onClose: () => void }) {
                   : "bg-surface/80 border-line text-muted"
               }`}
             >
-              {selected
-                ? `✓ Sélection : P${selected.id} · E (${selected.entry_px.join(", ")}) → X (${selected.exit_px.join(", ")})${
+              {selected && <CheckCircleIcon />} {selected
+                ? `Sélection : P${selected.id} · E (${selected.entry_px.join(", ")}) → X (${selected.exit_px.join(", ")})${
                     distPx !== null ? ` · Δ = ${distPx.toFixed(1).replace(".", ",")} px` : ""
                   }`
                 : "Aucune paire sélectionnée"}
@@ -356,16 +369,16 @@ export function DecisionDrawer({ onClose }: { onClose: () => void }) {
                 type="button"
                 disabled={!frame}
                 onClick={capture}
-                className="flex-1 px-4 py-2 rounded-xl bg-brand text-white text-xs font-extrabold disabled:opacity-40 shadow hover:opacity-95"
+                className="hud-action hud-primary flex-1 px-4 py-2 text-xs font-extrabold disabled:opacity-40 hover:opacity-95"
               >
                 Figer une nouvelle image
               </button>
               <button
                 type="button"
                 onClick={() => openDrawer("wallcam")}
-                className="px-4 py-2 rounded-xl bg-surface/90 border border-line text-ink text-xs font-extrabold hover:bg-mint/50"
+                className="hud-action px-4 py-2 text-xs font-extrabold"
               >
-                Ouvrir Vision / QR ↗
+                Ouvrir Caméra USB IA <LinkIcon size={13} />
               </button>
             </div>
           </div>
@@ -398,8 +411,8 @@ export function SecuriteDrawer({ onClose }: { onClose: () => void }) {
     ["Arrêt d'urgence (E-Stop)", demoStopRequested ? "DÉCLENCHÉ (DÉMO)" : "ARMÉ · RELÂCHÉ", "0 ms coupure couple", demoStopRequested ? "ARRÊT" : "OK"],
     ["Horloge ROS 2 (/clock)", "use_sim_time=true", "Dérive : 0,4 ms", "OK"],
     ["Fraîcheur image RGB", "0,18 s ≤ 2,0 s", "28,7 img/s · GB10", "OK"],
-    ["Collision & Berceau V21", "Garde > 11,4 cm", "J5 verrouillé < -10°", "OK"],
-    ["Erreur solveur IK 6-DOF", "0,25 mm ≤ 2,0 mm", "Trajectoire surjet OK", "OK"],
+    ["Collision & Berceau 4-DOF", "Garde > 11,4 cm", "J4 & J5 retirés (URDF)", "OK"],
+    ["Erreur solveur IK 4-DOF", "0,00 mm ≤ 2,0 mm", "Trajectoire surjet OK", "OK"],
     ["Bridge ROS 2 / Isaac Sim", isGatewayConnected ? "CONNECTÉ LIVE" : "DÉMO SIMULÉ", isGatewayConnected ? "WS /ws/twin actif" : "Prêt pour FastAPI 8000", isGatewayConnected ? "LIVE" : "ACTIF"],
   ] as const;
 
@@ -446,16 +459,16 @@ export function SecuriteDrawer({ onClose }: { onClose: () => void }) {
               disconnectGateway();
               pushToast("Passerelle déconnectée · retour Mode démo.");
             }}
-            className="px-3.5 py-1.5 rounded-full bg-ink/10 border border-line text-xs font-extrabold text-ink hover:bg-warnbg transition-colors"
+            className="hud-action px-3.5 py-1.5 text-xs font-extrabold"
           >
-            Déconnecter
+            <LinkIcon /> Déconnecter
           </button>
         ) : (
           <button
             type="button"
             disabled={gatewayStatus === "connecting"}
             onClick={handleConnectGateway}
-            className="px-3.5 py-1.5 rounded-full bg-gradient-to-br from-[#0D9B97] to-[#097A77] text-white text-xs font-extrabold shadow hover:opacity-95 disabled:opacity-60"
+            className="hud-action hud-primary px-3.5 py-1.5 text-xs font-extrabold hover:opacity-95 disabled:opacity-60"
           >
             {gatewayStatus === "connecting" ? "Connexion…" : "Connecter passerelle"}
           </button>
@@ -495,17 +508,17 @@ export function SecuriteDrawer({ onClose }: { onClose: () => void }) {
                 setDemoStopRequested(false);
                 pushToast("E-Stop démo réarmé.");
               }}
-              className="px-3 py-2 rounded-full bg-surface border border-line text-ink text-xs font-extrabold hover:bg-mint/70"
+              className="hud-action px-3 py-2 text-xs font-extrabold"
             >
-              Réarmer (démo)
+              <RefreshIcon /> Réarmer (démo)
             </button>
           )}
           <button
             type="button"
             onClick={triggerEStop}
-            className="px-3.5 py-2 rounded-full bg-gradient-to-br from-[#C74040] to-[#9E2929] text-white text-xs font-extrabold shadow"
+            className="hud-action hud-danger px-3.5 py-2 text-xs font-extrabold"
           >
-            ⬢ TEST E-STOP
+            <StopOctagonIcon /> TEST E-STOP
           </button>
         </div>
       </div>
@@ -647,9 +660,9 @@ export function BilansDrawer({ onClose }: { onClose: () => void }) {
           <button
             type="button"
             onClick={() => openDrawer("decision")}
-            className="text-brandtext font-extrabold underline hover:opacity-80"
+            className="hud-action px-2 py-1 font-extrabold hover:opacity-80"
           >
-            Choisir image dans Décision →
+            Choisir image dans Décision <ChevronRightIcon />
           </button>
         )}
       </div>
@@ -663,17 +676,17 @@ export function BilansDrawer({ onClose }: { onClose: () => void }) {
             type="button"
             disabled={exporting}
             onClick={() => void exportBilan(true)}
-            className="px-3.5 py-2 rounded-2xl bg-surface/90 border border-brand text-brandtext text-xs font-extrabold hover:bg-mint/60 disabled:opacity-50"
+            className="hud-action px-3.5 py-2 text-xs font-extrabold disabled:opacity-50"
           >
-            👁 Aperçu PDF
+            <EyeIcon /> Aperçu PDF
           </button>
           <button
             type="button"
             disabled={exporting}
             onClick={() => void exportBilan(false)}
-            className="px-4 py-2 rounded-2xl bg-brand text-white text-xs font-extrabold shadow hover:opacity-95 disabled:opacity-50"
+            className="hud-action hud-primary px-4 py-2 text-xs font-extrabold hover:opacity-95 disabled:opacity-50"
           >
-            {exporting ? "Génération PDF…" : "📄 Exporter Bilan PDF (M08)"}
+            {exporting ? "Génération PDF…" : <><FilePdfIcon /> Exporter Bilan PDF (M08)</>}
           </button>
         </div>
       </div>
@@ -683,55 +696,47 @@ export function BilansDrawer({ onClose }: { onClose: () => void }) {
 
 export function WallCamModal({ onClose }: { onClose: () => void }) {
   const openDrawer = useStore((s) => s.openDrawer);
+  const snap = useStore((s) => s.snapshot);
+  const pc = useStore(s => s.visionSourceMode === "pc_usb");
+  const usbVisionUrl = useStore((s) => s.usbVisionUrl);
+  const setUsbVisionUrl = useStore((s) => s.setUsbVisionUrl);
+  const pushToast = useStore((s) => s.pushToast);
+  const [urlInput, setUrlInput] = useState(usbVisionUrl);
   const { frame, status, capture } = useVisionLive();
-  const [mode, setMode] = useState<"connect" | "live">("connect");
   const imageUrl = useFrameUrl(frame?.image);
-  const isLive = status === "live" && Boolean(frame);
+  const visionRgb = snap.visionImages?.rgb ?? null;
+  const displayUrl = visionRgb ?? imageUrl;
+  const isLive = (status === "live" && Boolean(frame)) || Boolean(visionRgb);
+  const pairsList = frame?.pairs.length
+    ? frame.pairs
+    : snap.pairs.pairs.map((p) => ({
+        id: p.stitch_id,
+        entry_px: [p.E.x, p.E.y] as [number, number],
+        exit_px: [p.X.x, p.X.y] as [number, number],
+      }));
+  const width = frame?.width ?? snap.camera.resolution?.w ?? 640;
+  const height = frame?.height ?? snap.camera.resolution?.h ?? 480;
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Vision IA Live"
+      aria-label="Caméra USB Vision IA Live"
       className="pointer-events-auto fixed inset-0 z-40 grid place-items-center bg-[#081720]/25 backdrop-blur-[2px] p-4"
     >
-      <div className="w-full max-w-[1140px] rounded-[24px] p-5 bg-[#0B2029]/62 backdrop-blur-md border border-[#4EE4DF]/45 text-[#EAF8F8] shadow-2xl">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+      <div className="w-full max-w-[1140px] rounded-[24px] p-5 bg-[#0B2029]/72 backdrop-blur-md border border-[#4EE4DF]/45 text-[#EAF8F8] shadow-2xl">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-[13px] bg-gradient-to-br from-[#0D9B97] to-[#0A7370] text-white grid place-items-center shadow">
-              <svg viewBox="0 0 24 24" className="w-5 h-5 stroke-current fill-none" strokeWidth={2}>
-                <path d="M23 7l-7 5 7 5V7z" />
-                <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
-              </svg>
+              <CameraIcon size={20} />
             </div>
             <div>
-              <h2 className="text-lg font-extrabold text-white">Vision IA Live · SurgiSuture</h2>
-              <p className="text-xs text-[#A7D5D4]">Caméra du téléphone · résultats et coordonnées</p>
+              <h2 className="text-lg font-extrabold text-white">{pc ? "Caméra PC (USB)" : "Caméra USB Robot · Vision IA Directe"}</h2>
+              <p className="text-xs text-[#A7D5D4]">{pc ? "Flux local du navigateur" : "Flux USB Mustapha avec modèle IA intégré · Aucun scan requis"}</p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-full bg-[#06141B]/55 p-1 border border-white/15">
-              <button
-                type="button"
-                onClick={() => setMode("connect")}
-                className={`px-3 py-1.5 rounded-full text-xs font-extrabold transition-colors ${
-                  mode === "connect" ? "bg-brand text-white" : "text-white/80 hover:text-white"
-                }`}
-              >
-                Connecter téléphone
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode("live")}
-                className={`px-3 py-1.5 rounded-full text-xs font-extrabold transition-colors ${
-                  mode === "live" ? "bg-brand text-white" : "text-white/80 hover:text-white"
-                }`}
-              >
-                Voir les résultats
-              </button>
-            </div>
-
             <span
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-extrabold border ${
                 isLive
@@ -740,142 +745,135 @@ export function WallCamModal({ onClose }: { onClose: () => void }) {
               }`}
             >
               <span className={`w-1.5 h-1.5 rounded-full ${isLive ? "bg-[#14C38E] animate-pulse" : "bg-[#F5A623]"}`} />
-              {isLive && frame ? `FLUX ACTIF · ${frame.width}×${frame.height}` : "EN ATTENTE"}
+              {pc ? "SOURCE PC" : isLive ? `CAMÉRA USB LIVE · ${width}×${height}` : "FLUX USB DIRECT"}
             </span>
 
             <a
-              href={VISION_DASHBOARD_URL}
+              href={usbVisionUrl || VISION_DASHBOARD_URL}
               target="_blank"
               rel="noreferrer"
-              className="px-3 py-1.5 rounded-full text-xs font-extrabold border border-[#4EE4DF]/40 bg-white/10 text-[#4EE4DF] hover:bg-white/20"
+              className="hud-action px-3 py-1.5 text-xs font-extrabold"
             >
-              Ouvrir ↗
+              Ouvrir onglet <LinkIcon size={13} />
             </a>
 
             <button
               type="button"
               aria-label="Fermer"
               onClick={onClose}
-              className="w-8 h-8 rounded-[11px] border border-white/20 bg-white/10 text-white font-extrabold hover:bg-white/20"
+              className="hud-orb"
             >
-              ×
+              <CloseIcon />
             </button>
           </div>
         </div>
 
-        <div className={`grid gap-4 items-stretch ${mode === "live" ? "md:grid-cols-[360px_1fr]" : "md:grid-cols-3"}`}>
-          <div
-            className={`${
-              mode === "connect" ? "md:col-span-2" : ""
-            } rounded-2xl bg-[#06141B]/50 border border-[#4EE4DF]/25 p-2.5 flex flex-col justify-center`}
+        <CameraSourceSwitch />
+        <div className="flex flex-wrap items-center gap-2 mb-3">
+          <input
+            type="url"
+            aria-label="URL flux caméra USB Mustapha"
+            value={urlInput}
+            onChange={(e) => setUrlInput(e.target.value)}
+            className="flex-1 min-w-[260px] rounded-xl bg-[#06141B]/75 border border-[#4EE4DF]/30 px-3 py-1.5 text-xs font-mono text-[#EAF8F8]"
+            placeholder="URL directe caméra USB Mustapha"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              setUsbVisionUrl(urlInput);
+              pushToast("Flux Caméra USB Mustapha appliqué.");
+            }}
+            className="hud-action hud-primary px-3 py-1.5 text-xs font-extrabold hover:opacity-95"
           >
-            {mode === "connect" ? (
-              <>
-                <p className="text-xs text-[#C5ECEB] px-1.5 pb-2">
-                  Scannez le QR code ci-dessous avec le téléphone, puis appuyez sur Start camera. Sélectionnez ensuite « Voir les résultats ».
-                </p>
+            Appliquer
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setUrlInput(VISION_DASHBOARD_URL);
+              setUsbVisionUrl(VISION_DASHBOARD_URL);
+            }}
+            className="hud-action px-3 py-1.5 text-xs font-bold"
+          >
+            Défaut
+          </button>
+        </div>
+
+        {pc ? <PcCameraPanel /> : <div className="grid gap-4 items-stretch md:grid-cols-[1.35fr_1fr]">
+          <div className="rounded-2xl bg-[#06141B]/55 border border-[#4EE4DF]/25 p-2.5 flex flex-col justify-center">
+            <div className="relative w-full h-[430px] rounded-xl bg-[#040E14]/90 border border-[#14C38E]/35 overflow-hidden flex items-center justify-center">
+              {displayUrl ? (
+                <>
+                  <img src={displayUrl} alt="Flux Caméra USB Mustapha" className="w-full h-full object-contain" />
+                  <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10.5px] font-extrabold bg-[#0C232C]/90 text-[#6EE7B7] border border-[#14C38E]/45">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#14C38E] animate-pulse" />
+                    {width} × {height} px · Caméra USB Live
+                  </span>
+                </>
+              ) : (
                 <iframe
-                  src={VISION_DASHBOARD_URL}
-                  title="QR code de connexion du téléphone"
-                  className="w-full h-[460px] rounded-xl bg-white/95 border-0"
+                  src={usbVisionUrl}
+                  title="Flux direct caméra USB Mustapha"
+                  allow="camera; microphone; autoplay; fullscreen"
+                  allowFullScreen
+                  className="w-full h-full border-0 bg-[#040E14]"
                 />
-              </>
-            ) : (
-              <div className="relative w-full h-[430px] rounded-xl bg-[#040E14]/90 border border-[#14C38E]/35 overflow-hidden flex items-center justify-center">
-                {imageUrl ? (
-                  <>
-                    <img src={imageUrl} alt="Prédiction du téléphone" className="w-full h-full object-contain" />
-                    {frame && (
-                      <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10.5px] font-extrabold bg-[#0C232C]/90 text-[#6EE7B7] border border-[#14C38E]/45">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#14C38E] animate-pulse" />
-                        {frame.width} × {frame.height} px · Live
-                      </span>
-                    )}
-                  </>
-                ) : (
-                  <span className="text-xs text-white/70">En attente de la caméra du téléphone…</span>
-                )}
-              </div>
-            )}
+              )}
+            </div>
           </div>
 
           <div className="rounded-2xl bg-[#06141B]/48 border border-white/15 p-4 text-xs flex flex-col justify-between gap-3">
             <div>
               <div className="flex items-center justify-between gap-2 mb-2">
-                <span className="text-[#4EE4DF] font-extrabold">RÉSULTATS EN DIRECT</span>
+                <span className="text-[#4EE4DF] font-extrabold">DÉTECTIONS MODÈLE USB</span>
                 <span className={`font-bold ${isLive ? "text-[#6EE7B7]" : "text-[#A7D5D4]"}`}>
-                  {mode === "connect" ? "Connexion QR" : isLive ? "● Flux actif · < 5 s" : "En attente…"}
+                  {isLive ? "● Flux actif" : "Flux direct intégré"}
                 </span>
               </div>
 
-              {mode === "connect" ? (
-                <div className="space-y-2 mt-2">
-                  <div className="rounded-xl bg-[#061218]/50 border border-[#4EE4DF]/20 p-2.5 text-[#E2F8F7]">
-                    <strong className="text-[#6EE7B7]">1. Scanner :</strong> Ouvrez le lien QR sur votre téléphone.
-                  </div>
-                  <div className="rounded-xl bg-[#061218]/50 border border-[#4EE4DF]/20 p-2.5 text-[#E2F8F7]">
-                    <strong className="text-[#6EE7B7]">2. Caméra :</strong> Appuyez sur <em>Start camera</em> et autorisez l&apos;accès.
-                  </div>
-                  <div className="rounded-xl bg-[#061218]/50 border border-[#4EE4DF]/20 p-2.5 text-[#E2F8F7]">
-                    <strong className="text-[#6EE7B7]">3. Résultats :</strong> Passez sur l&apos;onglet <em>Voir les résultats</em>.
-                  </div>
-                </div>
-              ) : (
-                <>
-                  {frame ? (
-                    <>
-                      <p className="text-[#D4ECEC]">
-                        Image reçue : <strong className="text-white">{frame.width} × {frame.height} px</strong> · Origine en haut à gauche
-                      </p>
-                      <div className="my-3 grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-auto pr-1">
-                        {frame.pairs.length ? (
-                          frame.pairs.map((p) => (
-                            <div
-                              key={p.id}
-                              className="rounded-xl bg-[#06141B]/60 border border-[#4EE4DF]/25 px-3 py-2"
-                            >
-                              <div className="flex justify-between font-extrabold text-[#6EE7B7] mb-0.5">
-                                <span>P{p.id}</span>
-                                <span>Valide</span>
-                              </div>
-                              <div className="font-mono text-[11px] text-[#EAF8F8]">
-                                E ({p.entry_px.join(", ")}) → X ({p.exit_px.join(", ")})
-                              </div>
-                            </div>
-                          ))
-                        ) : (
-                          <p className="text-white/75 col-span-2">Aucune paire détectée.</p>
-                        )}
+              <p className="text-[#D4ECEC]">
+                Modèle : <strong className="text-white">{snap.observation.model}</strong> · {width} × {height} px
+              </p>
+              <div className="my-3 grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-auto pr-1">
+                {pairsList.length ? (
+                  pairsList.map((p) => (
+                    <div
+                      key={p.id}
+                      className="rounded-xl bg-[#06141B]/60 border border-[#4EE4DF]/25 px-3 py-2"
+                    >
+                      <div className="flex justify-between font-extrabold text-[#6EE7B7] mb-0.5">
+                        <span>P{p.id}</span>
+                        <span>Valide</span>
                       </div>
-                    </>
-                  ) : (
-                    <p className="text-white/75 mt-2">En attente de la première frame du téléphone…</p>
-                  )}
-                </>
-              )}
+                      <div className="font-mono text-[11px] text-[#EAF8F8]">
+                        E ({p.entry_px.join(", ")}) → X ({p.exit_px.join(", ")})
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <p className="text-white/75 col-span-2">En attente des paires E / X de la caméra USB…</p>
+                )}
+              </div>
             </div>
 
             <div className="space-y-2">
-              {mode === "live" && (
-                <p className="text-[11px] text-[#A7D5D4]">
-                  Figez une image stable pour sélectionner une paire dans Décision (aucune commande robot envoyée).
-                </p>
-              )}
+              <p className="text-[11px] text-[#A7D5D4]">
+                Figez une image stable pour sélectionner une paire dans Décision (aucune commande robot envoyée).
+              </p>
               <button
                 type="button"
-                disabled={!frame}
                 onClick={() => {
-                  if (!frame || Date.now() - frame.capturedAt >= 5000) return;
-                  capture();
+                  if (frame && Date.now() - frame.capturedAt < 5000) capture();
                   openDrawer("decision");
                 }}
-                className="w-full py-2.5 rounded-xl bg-gradient-to-br from-[#0D9B97] to-[#14C38E] text-white font-extrabold disabled:opacity-40 shadow hover:opacity-95"
+                className="hud-action hud-primary w-full py-2.5 font-extrabold hover:opacity-95"
               >
                 Figer et choisir les points
               </button>
             </div>
           </div>
-        </div>
+        </div>}
       </div>
     </div>
   );

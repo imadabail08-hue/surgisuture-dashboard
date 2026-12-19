@@ -1,3 +1,4 @@
+import { getPcCamera, getPcInference } from "@/features/pro/pc-camera-stream";
 import * as THREE from "three";
 import type { WallDetection } from "@/adapters";
 
@@ -13,6 +14,7 @@ export interface WallCanvasState {
   liveFps?: number | null;
   transparentCutout?: boolean;
   visionLiveHtml?: boolean;
+  pcCamera?: boolean;
 }
 
 /**
@@ -40,6 +42,7 @@ export class WallMonitorTexture {
   }
 
   update(state: WallCanvasState) {
+    const enteringPc = state.pcCamera && !this.lastState?.pcCamera;
     this.lastState = state;
     const url = state.liveRgbUrl ?? null;
     if (url !== this.lastRgbUrl) {
@@ -57,7 +60,99 @@ export class WallMonitorTexture {
         img.src = url;
       }
     }
-    this.redraw(state);
+    if (!state.pcCamera) this.redraw(state);
+    else if (enteringPc) this.drawPcCamera();
+  }
+
+  drawPcCamera() {
+    if (!this.lastState?.pcCamera) return;
+    const { video, message } = getPcCamera();
+    const { image, pairsCount, status, fps } = getPcInference();
+    const { ctx, canvas } = this;
+    const W = canvas.width, H = canvas.height;
+    const videoReady = Boolean(video && video.readyState >= 2 && video.videoWidth && video.videoHeight);
+    const source: CanvasImageSource | null = image ?? (videoReady ? video : null);
+    const modelLive = Boolean(image);
+    const px = 96, py = 46, pw = 832, ph = 468;
+    const plural = (n: number) => `${n} paire${n > 1 ? "s" : ""} E → X`;
+
+    // Fond moniteur + cadre lumineux (même habillage que le mode démo)
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = "#0B222E";
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = source ? "rgba(20, 195, 142, 0.82)" : "rgba(78, 228, 223, 0.58)";
+    ctx.lineWidth = 4;
+    ctx.strokeRect(4, 4, W - 8, H - 8);
+
+    // En-tête : titre réel à gauche
+    ctx.fillStyle = source ? "#14C38E" : "#F59E0B";
+    ctx.beginPath();
+    ctx.arc(68, 25, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#E8FBF9";
+    ctx.font = "bold 18px Lato, sans-serif";
+    ctx.fillText(
+      modelLive ? "VISION IA EN DIRECT · MODÈLE LIVE" : source ? "CAMÉRA PC EN DIRECT" : "CAMÉRA PC · EN ATTENTE",
+      84, 31,
+    );
+
+    // Badge à droite : modèle et nombre de paires réellement détectées
+    const badge = modelLive
+      ? `SPARK-20D1 · ${pairsCount !== null ? plural(pairsCount) : "LIVE"}`
+      : "Caméra USB · PC";
+    ctx.font = "bold 14.5px Lato, sans-serif";
+    const badgeW = Math.min(360, ctx.measureText(badge).width + 36);
+    ctx.fillStyle = modelLive ? "#123A36" : "#103542";
+    this.roundRect(W - 62 - badgeW, 10, badgeW, 28, 14);
+    ctx.fill();
+    ctx.fillStyle = modelLive ? "#6EE7B7" : "#4EE4DF";
+    ctx.fillText(badge, W - 62 - badgeW + 18, 29, badgeW - 28);
+
+    // Fenêtre vidéo 16:9 : image annotée (ou vidéo brute), cover centré
+    ctx.fillStyle = "#040E14";
+    this.roundRect(px, py, pw, ph, 14);
+    ctx.fill();
+    if (source) {
+      const sw = image?.width ?? video!.videoWidth;
+      const sh = image?.height ?? video!.videoHeight;
+      const scale = Math.max(pw / sw, ph / sh);
+      const dw = sw * scale, dh = sh * scale;
+      ctx.save();
+      this.roundRect(px, py, pw, ph, 14);
+      ctx.clip();
+      ctx.drawImage(source, px + (pw - dw) / 2, py + (ph - dh) / 2, dw, dh);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = "#e8fbf9";
+      ctx.font = "18px sans-serif";
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.fillText(message || "Ouverture de la caméra PC…", W / 2, H / 2, pw - 48);
+      ctx.restore();
+    }
+    ctx.strokeStyle = source ? "rgba(20, 195, 142, 0.84)" : "rgba(78, 228, 223, 0.72)";
+    ctx.lineWidth = 3;
+    this.roundRect(px, py, pw, ph, 14);
+    ctx.stroke();
+
+    // Barre inférieure : uniquement des valeurs mesurées
+    const parts: string[] = [];
+    if (status === "off") parts.push("CAMÉRA PC", "IA DÉSACTIVÉE");
+    else {
+      parts.push("spark-20d1");
+      parts.push(status === "connected" ? "IA connectée" : status === "unavailable" ? "IA indisponible · caméra brute" : "IA en attente");
+      if (pairsCount !== null) parts.push(plural(pairsCount));
+    }
+    if (videoReady) parts.push(`caméra ${video!.videoWidth}×${video!.videoHeight}`);
+    if (status === "connected" && fps !== null) parts.push(`${fps} FPS`);
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.fillStyle = modelLive ? "#6EE7B7" : "#4EE4DF";
+    ctx.font = "bold 16.5px Consolas, monospace";
+    ctx.fillText(parts.join(" · "), W / 2, H - 14, W - 48);
+    ctx.restore();
+
+    this.texture.needsUpdate = true;
   }
 
   private redraw(state: WallCanvasState) {
@@ -153,6 +248,58 @@ export class WallMonitorTexture {
       ctx.lineWidth = 2;
       ctx.strokeRect(px + 26, py + 24, pw - 52, ph - 48);
       ctx.restore();
+
+      if (!hasLiveImg) {
+        // Repères Vision IA E1..E3 -> X1..X3 superposés proprement sur le flux macro 3D en Mode Démo
+        ctx.save();
+        ctx.fillStyle = "rgba(4, 18, 26, 0.78)";
+        this.roundRect(px + 38, py + 34, 338, 28, 14);
+        ctx.fill();
+        ctx.fillStyle = "#14F1B2";
+        ctx.beginPath();
+        ctx.arc(px + 56, py + 48, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#E8FBF9";
+        ctx.font = "bold 13.5px Lato, sans-serif";
+        ctx.fillText("U-Net++ · 3 paires E → X · Berges détectées", px + 68, py + 53);
+
+        // Axe d'incision détecté au centre du silicone
+        ctx.strokeStyle = "rgba(20, 241, 178, 0.48)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(px + pw * 0.28, py + ph * 0.50);
+        ctx.lineTo(px + pw * 0.72, py + ph * 0.50);
+        ctx.stroke();
+
+        const xs = [0.36, 0.50, 0.64];
+        xs.forEach((rx, idx) => {
+          const cx = px + pw * rx;
+          const ey = py + ph * 0.42;
+          const xy = py + ph * 0.58;
+          ctx.setLineDash([4, 4]);
+          ctx.strokeStyle = "rgba(78, 228, 223, 0.85)";
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(cx, ey);
+          ctx.lineTo(cx, xy);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          ctx.fillStyle = "#14F1B2";
+          ctx.beginPath();
+          ctx.arc(cx, ey, 6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.font = "bold 13px Consolas, monospace";
+          ctx.fillText(`E${idx + 1}`, cx - 9, ey - 12);
+
+          ctx.fillStyle = "#F59E0B";
+          ctx.beginPath();
+          ctx.arc(cx, xy, 6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillText(`X${idx + 1}`, cx - 9, xy + 22);
+        });
+        ctx.restore();
+      }
     }
 
     // Barre inférieure compacte sur une ligne (hors entretoises)

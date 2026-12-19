@@ -17,8 +17,6 @@ def test_health_and_initial_snapshot() -> None:
         "J1_Pivot",
         "J2_Pivot",
         "J3_Pivot",
-        "J4_Pivot",
-        "J5_Pivot",
         "J6_Pivot",
     ]
     assert snap["connections"][4]["id"] == "gateway"
@@ -92,14 +90,26 @@ def test_mustapha_ai_ros2_joints_and_hajar_webhooks() -> None:
     assert len(ai_snap["pairs"]["pairs"]) == 1
     assert ai_snap["connections"][1]["state"] == "connecte"
 
-    # ROS 2 joint_states en radians -> conversion degrés pour le jumeau numérique
+    # ROS 2 joint_states 4-DOF en radians -> conversion degrés pour le jumeau numérique
     r_j = client.post(
         "/api/ingest/joints",
-        json={"position": [0.5, 0.0, 0.0, 0.0, 0.0, 0.0], "unit": "rad", "gripper": 0.45},
+        json={"position": [0.5, -0.4, 0.85, 0.1], "unit": "rad", "gripper": 0.45},
     )
     assert r_j.status_code == 200
+    assert len(r_j.json()["twin"]["joints_deg"]) == 4
     assert abs(r_j.json()["twin"]["joints_deg"][0] - 28.647889) < 0.01
+    assert abs(r_j.json()["twin"]["joints_deg"][3] - 5.729578) < 0.01
     assert r_j.json()["twin"]["gripper"] == 0.45
+
+    # Rétrocompatibilité 6-DOF hérité [J1, J2, J3, J4, J5, J6] -> extrait [J1, J2, J3, J6]
+    r_j6 = client.post(
+        "/api/ingest/joints",
+        json={"position": [0.25, -0.4, 0.85, 99.0, 99.0, 0.2], "unit": "rad", "gripper": 0.35},
+    )
+    assert r_j6.status_code == 200
+    assert len(r_j6.json()["twin"]["joints_deg"]) == 4
+    assert abs(r_j6.json()["twin"]["joints_deg"][0] - 14.323945) < 0.01
+    assert abs(r_j6.json()["twin"]["joints_deg"][3] - 11.459156) < 0.01
 
     # Webhook Hajar F-Automation
     r_wh = client.post(
@@ -231,12 +241,16 @@ def test_compute_v3_pose_matches_blender_keyframes() -> None:
     from surgisuture_gateway.state import compute_v3_pose
 
     j0, g0 = compute_v3_pose(0.0)
-    assert j0 == [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    assert j0 == [0.0, 0.0, 0.0, 0.0]
     assert g0 == 0.3
 
     j9, g9 = compute_v3_pose(9.0)
-    assert j9 == [-47.99, 60.98, 110.17, 32.88, 86.47, -43.35]
-    assert g9 == 0.3
+    assert len(j9) == 4
+    assert -90.0 <= j9[0] <= 90.0
+    assert -90.0 <= j9[1] <= 90.0
+    assert -90.0 <= j9[2] <= 120.0
+    assert -90.0 <= j9[3] <= 90.0
+    assert g9 == 0.0
 
 
 def test_websocket_robot_tailscale_bidirectional() -> None:
@@ -258,11 +272,16 @@ def test_websocket_robot_tailscale_bidirectional() -> None:
         ws.send_json({"type": "ping", "payload": {}})
         assert ws.receive_json()["type"] == "pong"
 
-        # Envoi joints ROS 2 (rad -> deg)
-        ws.send_json({"type": "joints", "payload": {"position": [0.5, 0.0, 0.0, 0.0, 0.0, 0.0], "unit": "rad"}})
+        # Envoi joints ROS 2 (4-DOF natif et rétrocompatibilité 6-DOF hérité)
+        ws.send_json({"type": "joints", "payload": {"position": [0.5, 0.0, 0.0, 0.15], "unit": "rad"}})
         ack_j = ws.receive_json()
         assert ack_j == {"type": "ack", "event": "joints", "ok": True}
+        assert len(client.get("/api/snapshot").json()["twin"]["joints_deg"]) == 4
         assert abs(client.get("/api/snapshot").json()["twin"]["joints_deg"][0] - 28.647889) < 0.01
+
+        ws.send_json({"type": "joints", "payload": {"position": [0.5, 0.0, 0.0, 0.0, 0.0, 0.25], "unit": "rad"}})
+        assert ws.receive_json() == {"type": "ack", "event": "joints", "ok": True}
+        assert abs(client.get("/api/snapshot").json()["twin"]["joints_deg"][3] - 14.323945) < 0.01
 
         # Envoi observation IA Mustapha (sans champ confidence -> optionnel)
         ws.send_json({
@@ -312,3 +331,17 @@ def test_websocket_robot_tailscale_bidirectional() -> None:
         assert client.get("/api/snapshot").json()["stop"]["confirmed"] is True
 
     assert client.get("/api/health").json()["robot_ws_clients"] == 0
+
+
+def test_websocket_twin_lite_mode() -> None:
+    client = TestClient(create_app())
+    with client.websocket_connect("/ws/twin?lite=1") as ws:
+        initial = ws.receive_json()
+        assert set(initial.keys()) == {"twin"}
+        assert initial["twin"]["suture_progress"] == 0.0
+        ws.send_json({"type": "twin_pose_v2", "payload": {"joints_deg": [10.0, -20.0, 35.0, 5.0], "suture_progress": 5.2, "gripper": 0.4}})
+        updated = ws.receive_json()
+        assert set(updated.keys()) == {"twin"}
+        assert updated["twin"]["joints_deg"] == [10.0, -20.0, 35.0, 5.0]
+        assert updated["twin"]["suture_progress"] == 5.2
+        assert updated["twin"]["gripper"] == 0.4

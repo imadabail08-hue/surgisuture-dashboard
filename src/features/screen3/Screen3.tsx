@@ -69,45 +69,60 @@ export function Screen3() {
       <div className="grid gap-3 lg:grid-cols-12 items-start">
         {/* Gauche : Bras, séquencement & pilotage Digital Twin */}
         <div className={`${glass} p-4 lg:col-span-7 space-y-3`}>
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <div>
-              <h2 className="text-base font-bold text-ink">Bras et jumeau numérique (V21)</h2>
-              <p className="text-xs text-muted">Point autorisé → exécution → réobservation · axe +Z local, pose zéro = CAD</p>
+              <h2 className="text-base font-bold text-ink">Bras 4-DOF et jumeau numérique (J1, J2, J3, J6)</h2>
+              <p className="text-xs text-muted">URDF Mustapha · J4/J5 retirés · Pose Zéro (L) = 0°</p>
             </div>
-            <button type="button" className="text-xs font-bold text-brandtext underline" onClick={resetTwinPose}>
-              Pose zéro CAD
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                className="text-xs font-bold text-brandtext underline"
+                onClick={() => {
+                  syncTwinPose([0, -22.95, 48.75, 0], twinGripper, sutureProgress);
+                  pushToast("Pose CAO URDF appliquée.");
+                }}
+              >
+                Pose CAO
+              </button>
+              <button type="button" className="text-xs font-bold text-brandtext underline" onClick={resetTwinPose}>
+                Pose Zéro (L)
+              </button>
+            </div>
           </div>
 
-          {/* J1_Pivot..J6_Pivot (S3-16 / T-01) */}
+          {/* J1, J2, J3, J6 canoniques 4-DOF */}
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs text-muted font-bold">
-              <span>Articulations J1..J6 (Simulation locale ↔ Blender)</span>
-              <span>ROS 2 : {sim ? "À recevoir" : "Live"} · limites à confirmer</span>
+              <span>Articulations 4-DOF (J1, J2, J3, J6 ↔ ROS 2)</span>
+              <span>ROS 2 : {sim ? "À recevoir" : "Live"} · limites URDF</span>
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
-              {jointRows.map((j, i) => (
-                <div key={j.name} className="rounded-xl border border-line bg-surface/70 p-2.5 text-xs space-y-1">
-                  <div className="flex justify-between font-bold">
-                    <span className="text-ink">{j.name}</span>
-                    <span className="text-brandtext">{j.simDeg.toFixed(0)}° (sim)</span>
+              {jointRows.map((j, i) => {
+                const maxBound = i === 2 ? 120 : 90;
+                return (
+                  <div key={j.name} className="rounded-xl border border-line bg-surface/70 p-2.5 text-xs space-y-1">
+                    <div className="flex justify-between font-bold">
+                      <span className="text-ink">{j.name}</span>
+                      <span className="text-brandtext">{j.simDeg.toFixed(0)}° (sim)</span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label={`${j.name} angle simulation`}
+                      min={-90}
+                      max={maxBound}
+                      step={1}
+                      value={j.simDeg}
+                      onChange={(e) => setTwinJoint(i, Number(e.target.value))}
+                      className="w-full accent-[var(--c-brand)]"
+                    />
+                    <div className="flex justify-between text-[11px] text-muted">
+                      <span>ROS 2 : {j.rosText}</span>
+                      <span title={`URDF ${j.reductionBlender}`}>Réd. {j.reductionBlender}</span>
+                    </div>
                   </div>
-                  <input
-                    type="range"
-                    aria-label={`${j.name} angle simulation`}
-                    min={-120}
-                    max={120}
-                    step={1}
-                    value={j.simDeg}
-                    onChange={(e) => setTwinJoint(i, Number(e.target.value))}
-                    className="w-full accent-[var(--c-brand)]"
-                  />
-                  <div className="flex justify-between text-[11px] text-muted">
-                    <span>ROS 2 : {j.rosText}</span>
-                    <span title={`Blender ${j.reductionBlender} vs V20 ${j.reductionV20}`}>Réd. {j.reductionBlender}</span>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
@@ -164,7 +179,7 @@ export function Screen3() {
             ))}
           </div>
           <p className="text-[11px] text-muted">
-            Conflit réductions J2/J3/J5 signalé (S3-18) : Blender (4:1, 7:1, 4:1) vs V20 (1,7:1, 1:1, 2:1) — à confirmer.
+            Cinématique 4-DOF canonique : J1 Base (1:1), J2 Épaule (4:1), J3 Coude (7:1), J6 Roulis (1:1) · J4 & J5 retirés.
           </p>
         </div>
 

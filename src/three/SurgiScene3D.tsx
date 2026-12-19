@@ -1,21 +1,27 @@
 import { Suspense, useEffect, useMemo, useRef } from "react";
-import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import { type ThreeEvent, Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Environment, Html, OrbitControls, useGLTF, useTexture } from "@react-three/drei";
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { useStore } from "@/store";
 import { JOINT_NAMES } from "@/contracts";
 import { VISION_LIVE_URL } from "@/config/live-urls";
+import { useVisionLive } from "@/features/pro/vision-live";
 import { filterDetections } from "@/features/screen0/filter";
 import { WallMonitorTexture } from "./WallCanvasTexture";
 import { fitCurvedMonitorScreen } from "./curved-screen";
-import { computeClosureWeightsDescending, computeSurgicalStitchPose, resolveActiveCameraPose } from "./scene-math";
+import { CAMERA_PRESETS, computeClosureWeightsDescending, computeSurgicalStitchPose, resolveActiveCameraPose } from "./scene-math";
+import { buildVisionCourseComment, buildMidlineCourseComment, buildRobotMoveCourseComment } from "@/features/pro/interactive-course";
+import { BLENDER_NEEDLE_PARAMS, SUTURE_STITCH_SITES } from "./suture-timeline";
 import {
+  buildFinishingKnotMesh,
   buildStarterKnotMesh,
   buildSurgicalNeedleRig,
   computeContinuousThreadPoints,
   createBraidedSutureMaterial,
   enhanceSiliconeDermalRealism,
+  isStarterKnotVisible,
+  SUTURE_THREAD_RADIUS_M,
 } from "./suture-realism";
 
 useGLTF.setDecoderPath("/draco/");
@@ -71,6 +77,45 @@ const isForegroundShadowCaster = (name: string): boolean => {
   );
 };
 
+function CourseMarkers() {
+  const enabled = useStore((s) => s.courseEnabled);
+  const comment = useStore((s) => s.activeCourseComment);
+  const { midline, ring } = useMemo(() => {
+    const points = SUTURE_STITCH_SITES.map(({ M: [x, y, z] }) => new THREE.Vector3(x, y + 0.0028, z));
+    const midline = new THREE.Line(new THREE.BufferGeometry().setFromPoints(points),
+      new THREE.LineBasicMaterial({ color: "#14F1B2" }));
+    midline.name = "SURGISUTURE_Course_Midline";
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.0048, 0.0078, 24),
+      new THREE.MeshBasicMaterial({ color: "#F59E0B", side: THREE.DoubleSide, depthTest: false, depthWrite: false }));
+    ring.name = "SURGISUTURE_Course_ErrorRing";
+    ring.rotation.x = -Math.PI / 2;
+    ring.renderOrder = 6;
+    return { midline, ring };
+  }, []);
+  useEffect(() => () => {
+    midline.geometry.dispose();
+    midline.material.dispose();
+    ring.geometry.dispose();
+    ring.material.dispose();
+  }, [midline, ring]);
+
+  const error = enabled && comment?.kind === "error_point";
+  const site = useMemo(() => {
+    const fallbackIdx = Math.round(useStore.getState().sutureProgress);
+    return (
+      SUTURE_STITCH_SITES.find(({ ci }) => ci === (comment?.focusPointIndex ?? -1) + 1) ??
+      SUTURE_STITCH_SITES[Math.max(0, Math.min(SUTURE_STITCH_SITES.length - 1, fallbackIdx))]!
+    );
+  }, [comment]);
+  useFrame(({ clock }) => {
+    if (error) ring.scale.setScalar(1 + 0.08 * Math.sin(3 * clock.elapsedTime));
+  });
+  return <>
+    <primitive object={midline} visible={error || (enabled && comment?.kind === "midline_plan")} />
+    <primitive object={ring} visible={error} position={[site.E[0], site.E[1] + 0.0032, site.E[2]]} />
+  </>;
+}
+
 function SurgicalRoomModels() {
   const sceneConfig = useStore((s) => s.scene);
   const adapter = useStore((s) => s.adapter);
@@ -82,6 +127,10 @@ function SurgicalRoomModels() {
   const twinGripper = useStore((s) => s.twinGripper);
   const visionRgb = useStore((s) => s.snapshot.visionImages?.rgb ?? null);
   const cameraFps = useStore((s) => s.snapshot.camera.fps ?? null);
+  const usbVisionUrl = useStore((s) => s.usbVisionUrl) || VISION_LIVE_URL;
+  const visionLiveStatus = useVisionLive((s) => s.status);
+  const pc = useStore(s => s.visionSourceMode === "pc_usb");
+  const hasLiveUsbHtml = !pc && !visionRgb && visionLiveStatus === "live";
 
   const urls = {
     salle: sceneConfig?.models?.salle ?? DEFAULT_MODELS.salle,
@@ -100,7 +149,7 @@ function SurgicalRoomModels() {
   const lastFeedRenderRef = useRef<number>(0);
 
   const tableFeed = useMemo(() => {
-    const rt = new THREE.WebGLRenderTarget(768, 404, {
+    const rt = new THREE.WebGLRenderTarget(512, 270, {
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       generateMipmaps: false,
@@ -225,16 +274,24 @@ function SurgicalRoomModels() {
               std.lightMapIntensity = 1.5;
               if (std.metalness < 0.5) std.envMapIntensity = 0.35;
               std.needsUpdate = true;
+            } else if (mn.includes("Silicone_Peau_Humanoide") && m instanceof THREE.MeshStandardMaterial) {
+              // Supprimer la brillance plastique (canal G = 0 dans metallicRoughnessTexture) -> peau organique mate
+              m.roughnessMap = null;
+              m.metalnessMap = null;
+              m.roughness = 0.72;
+              m.metalness = 0.0;
+              m.envMapIntensity = 0.62;
+              if (m.normalScale) m.normalScale.set(0.32, 0.32);
+              m.needsUpdate = true;
             } else if (
               obj.name.includes("Coulisseau_et_mors") &&
-              m instanceof THREE.MeshStandardMaterial &&
-              m.color.r < 0.08
+              m instanceof THREE.MeshStandardMaterial
             ) {
-              // Acier chirurgical usiné identique à Blender V3 (évite les mors noirs bouchés)
-              m.color.setRGB(0.15, 0.17, 0.2);
-              m.metalness = 0.88;
-              m.roughness = 0.26;
-              m.envMapIntensity = 1.3;
+              // Acier chirurgical brossé net (met en évidence le serrage 1,00 mm de l'aiguille)
+              m.color.setRGB(0.72, 0.76, 0.8);
+              m.metalness = 0.9;
+              m.roughness = 0.24;
+              m.envMapIntensity = 1.35;
               m.needsUpdate = true;
             } else if ("metalness" in m && typeof m.metalness === "number" && m.metalness > 0.7) {
               if ("envMapIntensity" in m) m.envMapIntensity = 1.25;
@@ -258,7 +315,7 @@ function SurgicalRoomModels() {
 
   // Calcule la position exacte du moniteur mural 2,18 × 1,18 m depuis Tableau_Circ_Backplate
   const wallPos = useMemo<[number, number, number]>(() => {
-    let found: THREE.Object3D | undefined;
+    let foundBackplate: THREE.Object3D | undefined;
     salle.scene.traverse((obj) => {
       const nm = obj.name;
       if (
@@ -269,11 +326,12 @@ function SurgicalRoomModels() {
       ) {
         obj.visible = false;
       }
-      if (nm === "Tableau_Circ_Backplate") found = obj;
+      if (nm === "Tableau_Circ_Backplate") foundBackplate = obj;
     });
-    if (found) {
+
+    if (foundBackplate) {
       salle.scene.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(found);
+      const box = new THREE.Box3().setFromObject(foundBackplate);
       const c = new THREE.Vector3();
       box.getCenter(c);
       return [c.x, c.y, c.z + 0.125];
@@ -284,6 +342,8 @@ function SurgicalRoomModels() {
   // Texture dynamique temps réel de l'écran mural
   const wallMonitor = useMemo(() => new WallMonitorTexture(), []);
   useEffect(() => () => wallMonitor.dispose(), [wallMonitor]);
+
+  const wallProgressStep = Math.round(sutureProgress * 2) / 2;
 
   useEffect(() => {
     const all = adapter.getWallDetections();
@@ -296,22 +356,30 @@ function SurgicalRoomModels() {
       annotations,
       simulation: adapter.kind === "mock",
       modelName: snap.observation.model,
-      sutureProgress,
-      liveRgbUrl: visionRgb,
+      sutureProgress: wallProgressStep,
+      pcCamera: pc,
+      liveRgbUrl: pc ? null : visionRgb,
       liveFps: cameraFps,
       transparentCutout: true,
-      visionLiveHtml: !visionRgb,
+      visionLiveHtml: hasLiveUsbHtml,
     });
-  }, [adapter, threshold, sensitivity, annotations, sutureProgress, wallMonitor, visionRgb, cameraFps]);
+  }, [adapter, threshold, sensitivity, annotations, wallProgressStep, wallMonitor, visionRgb, cameraFps, hasLiveUsbHtml, pc]);
 
-  // Références robot : pivots J1..J6 (axe local calculé depuis axis_world du GLB), pince, silicone morphs, fils Thread_01..09
+  useEffect(() => {
+    if (!pc) return;
+    const timer = window.setInterval(() => wallMonitor.drawPcCamera(), 100);
+    return () => window.clearInterval(timer);
+  }, [pc, wallMonitor]);
+
+  // Références robot 4-DOF : pivots J1, J2, J3, J6 (axe local calculé depuis axis_world du GLB), pince URDF, silicone morphs, fils Thread_01..09
   const robotRefs = useMemo(() => {
     const pivots: { obj: THREE.Object3D; baseQuat: THREE.Quaternion; localAxis: THREE.Vector3 }[] = [];
     const threads: (THREE.Object3D | null)[] = Array(9).fill(null);
     const siliconeMeshes: THREE.Mesh[] = [];
     let pinceCtrl: THREE.Object3D | null = null;
-    let jaw1: { obj: THREE.Object3D; basePos: THREE.Vector3 } | null = null;
-    let jaw2: { obj: THREE.Object3D; basePos: THREE.Vector3 } | null = null;
+    type JawRef = { obj: THREE.Object3D; basePos: THREE.Vector3; urdfSlideM: number | null; slideAxisThree: THREE.Vector3 };
+    let jaw1: JawRef | null = null;
+    let jaw2: JawRef | null = null;
 
     robot.scene.updateMatrixWorld(true);
     const map = new Map<string, THREE.Object3D>();
@@ -367,8 +435,24 @@ function SurgicalRoomModels() {
       threads[i - 1] = map.get(`Thread_${String(i).padStart(2, "0")}`) ?? null;
     }
     pinceCtrl = map.get("Pince_Controller") ?? null;
-    if (j1Obj) jaw1 = { obj: j1Obj, basePos: (j1Obj.userData.__v3RestPos as THREE.Vector3).clone() };
-    if (j2Obj) jaw2 = { obj: j2Obj, basePos: (j2Obj.userData.__v3RestPos as THREE.Vector3).clone() };
+    const makeJaw = (o: THREE.Object3D | undefined): JawRef | null => {
+      if (!o) return null;
+      const urdfM = typeof o.userData?.urdf_prismatic_m === "number" ? o.userData.urdf_prismatic_m : null;
+      const axBl = o.userData?.slide_axis_bl as [number, number, number] | undefined;
+      // Conversion repère Blender/URDF (X, Y, Z) -> Three.js glTF (X, Z, -Y)
+      const slideAxisThree =
+        Array.isArray(axBl) && axBl.length === 3
+          ? new THREE.Vector3(axBl[0], axBl[2], -axBl[1]).normalize()
+          : new THREE.Vector3(0, 0, -1);
+      return {
+        obj: o,
+        basePos: (o.userData.__v3RestPos as THREE.Vector3).clone(),
+        urdfSlideM: urdfM,
+        slideAxisThree,
+      };
+    };
+    jaw1 = makeJaw(j1Obj);
+    jaw2 = makeJaw(j2Obj);
 
     // Mesure monde réelle des faces internes des mors (évite le signe local inversé J1/J2)
     let j1Sign = -1;
@@ -380,15 +464,27 @@ function SurgicalRoomModels() {
       restPadGap = Math.max(0.0015, Math.abs(b2.min.x - b1.max.x));
     }
 
+    let patientSkinMat: THREE.MeshStandardMaterial | null = null;
+    patient.scene.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) {
+        if (m instanceof THREE.MeshStandardMaterial && m.name.includes("Silicone_Peau_Humanoide")) {
+          patientSkinMat = m;
+        }
+      }
+    });
+
     const dermalCleanups: (() => void)[] = [];
     for (const sil of siliconeMeshes) {
-      const clean = enhanceSiliconeDermalRealism(sil);
+      const clean = enhanceSiliconeDermalRealism(sil, patientSkinMat);
       if (clean) dermalCleanups.push(clean);
     }
 
     const needleRig = buildSurgicalNeedleRig();
     const braidedThread = createBraidedSutureMaterial();
     const starterKnot = buildStarterKnotMesh(braidedThread.material);
+    const finishingKnot = buildFinishingKnotMesh(braidedThread.material);
 
     const cradleRestParts: THREE.Object3D[] = [];
     cradle.scene.traverse((o) => {
@@ -401,6 +497,7 @@ function SurgicalRoomModels() {
     heldThreadMesh.name = "SURGISUTURE_Dynamic_Thread";
     heldThreadMesh.visible = false;
     heldThreadMesh.castShadow = true;
+    heldThreadMesh.renderOrder = 3;
 
     return {
       pivots,
@@ -413,12 +510,13 @@ function SurgicalRoomModels() {
       restPadGap,
       needleRig,
       starterKnot,
+      finishingKnot,
       braidedThread,
       dermalCleanups,
       cradleRestParts,
       heldThreadMesh,
     };
-  }, [robot.scene, cradle.scene]);
+  }, [robot.scene, patient.scene, cradle.scene]);
 
   useEffect(
     () => () => {
@@ -427,6 +525,7 @@ function SurgicalRoomModels() {
       if (robotRefs.jaw2) robotRefs.jaw2.obj.position.copy(robotRefs.jaw2.basePos);
       robotRefs.needleRig.dispose();
       robotRefs.starterKnot.dispose();
+      robotRefs.finishingKnot.dispose();
       robotRefs.heldThreadMesh.geometry.dispose();
       robotRefs.braidedThread.dispose();
       robotRefs.dermalCleanups.forEach((fn) => fn());
@@ -445,8 +544,9 @@ function SurgicalRoomModels() {
     robot.scene.updateMatrixWorld(true);
 
     const pose = computeSurgicalStitchPose(sutureProgress);
-    // Aligné sur Blender V3: held dès f=45 (progress >= 1.10)
-    const isHeld = pose.held && sutureProgress >= 1.1;
+    // `held` vient strictement des keyframes (0 -> 1 à SUTURE_TIMELINE_META.pickupFrame, pince fermée sur le berceau) :
+    // aiguille tenue et aiguille du berceau sont exactement l'inverse booléen l'une de l'autre, sans seuil de progress ni de frame.
+    const isHeld = pose.held;
 
     // Fermeture synchronisée dans l'ordre du surjet réel (Closure_09 côté robot en 1er -> Closure_01 en 9e)
     const closures = computeClosureWeightsDescending(pose.closureProg);
@@ -469,7 +569,8 @@ function SurgicalRoomModels() {
       part.visible = !isHeld;
     });
     robotRefs.needleRig.needleRoot.visible = isHeld;
-    robotRefs.starterKnot.knotMesh.visible = isHeld && pose.frameFloat >= 78;
+    robotRefs.starterKnot.knotMesh.visible = isHeld && isStarterKnotVisible(pose.frameFloat, pose.closureProg);
+    robotRefs.finishingKnot.knotMesh.visible = isHeld && pose.closureProg >= SUTURE_STITCH_SITES.length - 0.25;
 
     if (isHeld) {
       const swageWorld = new THREE.Vector3();
@@ -478,10 +579,10 @@ function SurgicalRoomModels() {
       if (pts.length >= 2) {
         const prevGeom = robotRefs.heldThreadMesh.geometry;
         robotRefs.heldThreadMesh.geometry = new THREE.TubeGeometry(
-          new THREE.CatmullRomCurve3(pts),
-          Math.max(24, pts.length * 3),
-          0.00072,
-          6,
+          new THREE.CatmullRomCurve3(pts, false, "centripetal", 0.5),
+          Math.max(48, pts.length * 4),
+          SUTURE_THREAD_RADIUS_M,
+          8,
           false,
         );
         prevGeom.dispose();
@@ -498,19 +599,24 @@ function SurgicalRoomModels() {
     }
     const targetGap = 0.00128 * (1 - twinGripper) + 0.0124 * twinGripper;
     const jawSlide = 0.5 * (targetGap - robotRefs.restPadGap);
+    const minSlide = isHeld ? BLENDER_NEEDLE_PARAMS.wireRadiusM : 0;
     if (robotRefs.jaw1) {
-      robotRefs.jaw1.obj.position.set(
-        robotRefs.jaw1.basePos.x + robotRefs.j1Sign * jawSlide,
-        robotRefs.jaw1.basePos.y,
-        robotRefs.jaw1.basePos.z,
-      );
+      const j = robotRefs.jaw1;
+      if (j.urdfSlideM !== null) {
+        const d = minSlide + (j.urdfSlideM - minSlide) * twinGripper;
+        j.obj.position.copy(j.basePos).addScaledVector(j.slideAxisThree, d);
+      } else {
+        j.obj.position.set(j.basePos.x + robotRefs.j1Sign * jawSlide, j.basePos.y, j.basePos.z);
+      }
     }
     if (robotRefs.jaw2) {
-      robotRefs.jaw2.obj.position.set(
-        robotRefs.jaw2.basePos.x - robotRefs.j1Sign * jawSlide,
-        robotRefs.jaw2.basePos.y,
-        robotRefs.jaw2.basePos.z,
-      );
+      const j = robotRefs.jaw2;
+      if (j.urdfSlideM !== null) {
+        const d = minSlide + (j.urdfSlideM - minSlide) * twinGripper;
+        j.obj.position.copy(j.basePos).addScaledVector(j.slideAxisThree, d);
+      } else {
+        j.obj.position.set(j.basePos.x - robotRefs.j1Sign * jawSlide, j.basePos.y, j.basePos.z);
+      }
     }
     liveUntilRef.current = Math.max(liveUntilRef.current, performance.now() + 350);
   }, [robot.scene, robotRefs, twinJoints, sutureProgress, twinGripper]);
@@ -523,7 +629,7 @@ function SurgicalRoomModels() {
     const scr = tableScreenRef.current;
     const wallGrp = wallGroupRef.current;
     const now = performance.now();
-    const minInterval = now <= liveUntilRef.current ? 45 : 140;
+    const minInterval = now <= liveUntilRef.current ? 110 : 400;
     if (now - lastFeedRenderRef.current < minInterval) return;
     lastFeedRenderRef.current = now;
     const prevTarget = gl.getRenderTarget();
@@ -543,21 +649,72 @@ function SurgicalRoomModels() {
   return (
     <group>
       <primitive object={salle.scene} />
+      <CourseMarkers />
       <primitive object={robot.scene} />
+      {/* Hitboxes invisibles légères (12 triangles au lieu de raycaster 50k triangles du maillage robot/silicone) */}
+      <mesh
+        position={[2.645, 0.895, -2.022]}
+        onClick={(e: ThreeEvent<MouseEvent>) => {
+          const state = useStore.getState();
+          if (!state.courseEnabled || e.delta > 2) return;
+          e.stopPropagation();
+          state.setCourseComment(
+            buildMidlineCourseComment({ pairsCount: state.snapshot.pairs.pairs.length, marginMm: state.sessionMarginMm }),
+          );
+        }}
+        onPointerOver={() => {
+          if (useStore.getState().courseEnabled) document.body.style.cursor = "pointer";
+        }}
+        onPointerOut={() => {
+          document.body.style.cursor = "auto";
+        }}
+      >
+        <boxGeometry args={[0.24, 0.06, 0.14]} />
+        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+      </mesh>
+      <mesh
+        position={[2.88, 1.02, -2.3]}
+        onClick={(e: ThreeEvent<MouseEvent>) => {
+          const state = useStore.getState();
+          if (!state.courseEnabled || e.delta > 2) return;
+          e.stopPropagation();
+          state.setCourseComment(
+            buildRobotMoveCourseComment({ progress: state.sutureProgress, jointsDeg: state.twinJoints }),
+          );
+        }}
+        onPointerOver={() => {
+          if (useStore.getState().courseEnabled) document.body.style.cursor = "pointer";
+        }}
+        onPointerOut={() => {
+          document.body.style.cursor = "auto";
+        }}
+      >
+        <boxGeometry args={[0.42, 0.44, 0.42]} />
+        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+      </mesh>
       <primitive object={patient.scene} />
       <primitive object={cradle.scene} />
       <primitive object={robotRefs.needleRig.needleRoot} />
       <primitive object={robotRefs.starterKnot.knotMesh} />
+      <primitive object={robotRefs.finishingKnot.knotMesh} />
       <primitive object={robotRefs.heldThreadMesh} />
-      {/* Écran mural numérique 2,18 × 1,18 m cliquable → flux 3D direct ou Isaac Sim RGB */}
+      {/* Écran mural numérique 2,18 × 1,18 m cliquable → flux Caméra USB Mustapha */}
       <group
         ref={wallGroupRef}
         position={wallPos}
         name="SURGISUTURE_Wall_Monitor"
         onClick={(e) => {
           e.stopPropagation();
-          useStore.getState().openDrawer("wallcam");
-          useStore.getState().pushToast("Flux Caméra RGB Robot (/suture/analyze_frame) ouvert.");
+          const state = useStore.getState();
+          state.openDrawer("wallcam");
+          if (state.courseEnabled) {
+            state.setCourseComment(buildVisionCourseComment({
+              pairsCount: state.snapshot.pairs.pairs.length,
+              stepMm: state.sessionStepMm, marginMm: state.sessionMarginMm,
+              modelName: state.snapshot.observation.model ?? "le modèle IA",
+            }));
+          }
+          useStore.getState().pushToast("Flux Caméra USB IA (Mustapha) ouvert.");
         }}
         onPointerOver={() => {
           document.body.style.cursor = "pointer";
@@ -566,11 +723,14 @@ function SurgicalRoomModels() {
           document.body.style.cursor = "auto";
         }}
       >
+        {!pc && !visionRgb && !hasLiveUsbHtml && (
+          <mesh geometry={wallLiveGeo} material={tableFeed.mat} position={[0, -0.00639, 0.002]} />
+        )}
         <mesh position={[0, 0, 0.003]}>
           <planeGeometry args={[2.18, 1.18]} />
           <meshBasicMaterial map={wallMonitor.texture} transparent depthWrite={false} toneMapped={false} />
         </mesh>
-        {!visionRgb && (
+        {hasLiveUsbHtml && (
           <Html
             transform
             distanceFactor={0.8516}
@@ -601,10 +761,11 @@ function SurgicalRoomModels() {
               }}
             >
               <iframe
-                src={`${VISION_LIVE_URL}?display=wall`}
+                src={`${usbVisionUrl}?display=wall`}
                 title="SurgiSuture live view"
                 scrolling="no"
-                allow="autoplay; fullscreen; picture-in-picture"
+                allow="camera; microphone; autoplay; fullscreen"
+                allowFullScreen
                 style={{
                   width: "1280px",
                   height: "720px",
@@ -631,16 +792,32 @@ function CameraRig() {
   const twinCamera = useStore((s) => s.twinCamera);
   const sceneZoom = useStore((s) => s.sceneZoom);
 
+  const courseEnabled = useStore((s) => s.courseEnabled);
+  const autoZoom = useStore((s) => s.courseAutoZoom);
+  const comment = useStore((s) => s.activeCourseComment);
+  const preset = courseEnabled && autoZoom ? comment?.zoomPreset : undefined;
+  // Seul un commentaire qui pilote le zoom doit relancer l'animation (sinon un commentaire sans auto-zoom
+  // ramènerait la caméra de force alors que l'utilisateur oriente la vue).
+  const zoomComment = preset ? comment : null;
+  const previousComment = useRef(zoomComment);
+  const manualOrbit = useRef(false);
   const desiredPos = useRef(new THREE.Vector3(3.9, 1.491, 2.849));
   const desiredTarget = useRef(new THREE.Vector3(3.9, 1.402, -5.4));
   const animating = useRef(false);
 
   useEffect(() => {
-    const pose = resolveActiveCameraPose(stageMode, twinCamera);
+    // Nouveau commentaire (nouvelle référence) : on rend la main à l'animation, même si la souris a bougé avant.
+    if (previousComment.current !== zoomComment) {
+      previousComment.current = zoomComment;
+      manualOrbit.current = false;
+    }
+    if (!preset) manualOrbit.current = false;
+    if (preset && manualOrbit.current) return;
+    const pose = preset ? CAMERA_PRESETS[preset] : resolveActiveCameraPose(stageMode, twinCamera);
     const t = new THREE.Vector3(...pose.target);
     const p = new THREE.Vector3(...pose.position);
     // Applique sceneZoom (+ / -) en rapprochant la caméra de la cible
-    if (stageMode === "overview" && sceneZoom !== 1) {
+    if (!preset && stageMode === "overview" && sceneZoom !== 1) {
       const offset = p.clone().sub(t).divideScalar(sceneZoom);
       p.copy(t).add(offset);
     }
@@ -662,7 +839,7 @@ function CameraRig() {
     } else {
       animating.current = true;
     }
-  }, [stageMode, twinCamera, sceneZoom, camera]);
+  }, [stageMode, twinCamera, sceneZoom, camera, preset, zoomComment]);
 
   useFrame((_, delta) => {
     if (!animating.current || !controlsRef.current) return;
@@ -684,10 +861,11 @@ function CameraRig() {
       makeDefault
       enableDamping
       dampingFactor={0.08}
-      minDistance={0.35}
+      minDistance={preset === "v12" ? 0.15 : 0.35}
       maxDistance={11}
       maxPolarAngle={Math.PI * 0.49}
       onStart={() => {
+        manualOrbit.current = true;
         animating.current = false;
       }}
     />
@@ -715,7 +893,7 @@ function RoomLighting() {
         intensity={1.32}
         color="#FFFDF8"
         castShadow
-        shadow-mapSize={[2048, 2048]}
+        shadow-mapSize={[1024, 1024]}
         shadow-camera-left={-3.4}
         shadow-camera-right={3.4}
         shadow-camera-top={3.2}
@@ -747,7 +925,7 @@ export function SurgiScene3D() {
     <div className="relative w-full h-full" data-testid="surgi-scene-3d">
       <Canvas
         shadows="soft"
-        dpr={[1, 1.5]}
+        dpr={[1, 1.25]}
         camera={{ position: [3.9, 1.491, 2.849], fov: 38, near: 0.05, far: 60 }}
         gl={{
           antialias: true,

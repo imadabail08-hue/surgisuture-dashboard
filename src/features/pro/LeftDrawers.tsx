@@ -1,3 +1,6 @@
+import { VISION_DASHBOARD_URL } from "@/config/live-urls";
+import { CameraSourceSwitch, PcCameraPanel } from "./PcCameraPanel";
+import { ArrowRightIcon, CameraIcon, CheckCircleIcon, CircleIcon, CloseIcon, LinkIcon, PlayIcon, RefreshIcon, SettingsIcon, SwapIcon, WorkflowIcon } from "@/design/icons";
 import { useState } from "react";
 import { useVisionLive } from "./vision-live";
 import { useFrameUrl } from "./VisionBridge";
@@ -111,10 +114,7 @@ export function ParamsDrawer({ onClose }: { onClose: () => void }) {
       <div className="rounded-2xl bg-surface/90 border-[1.5px] border-brand/35 p-3.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 shadow-sm">
         <div className="flex items-start gap-3 min-w-0">
           <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#0D9B97] to-[#0A6F6C] text-white grid place-items-center shadow-md shrink-0">
-            <svg viewBox="0 0 24 24" className="w-5 h-5 stroke-current fill-none" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-              <circle cx="12" cy="13" r="4" />
-            </svg>
+            <CameraIcon size={20} />
           </div>
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
@@ -152,14 +152,14 @@ export function ParamsDrawer({ onClose }: { onClose: () => void }) {
           <button
             type="button"
             onClick={() => openDrawer("wallcam")}
-            className="flex-1 sm:flex-initial px-3.5 py-2 rounded-xl bg-brand text-white text-[11px] font-extrabold shadow-sm hover:opacity-95 transition-opacity"
+            className="hud-action hud-primary flex-1 sm:flex-initial px-3.5 py-2 text-[11px] font-extrabold hover:opacity-95"
           >
-            Ouvrir Caméra / QR ↗
+            Ouvrir Caméra / QR <LinkIcon size={13} />
           </button>
           <button
             type="button"
             onClick={() => openDrawer("vision")}
-            className="flex-1 sm:flex-initial px-3.5 py-1.5 rounded-xl bg-surface border border-brand text-brandtext text-[11px] font-extrabold hover:bg-mint/55 transition-colors"
+            className="hud-action flex-1 sm:flex-initial px-3.5 py-1.5 text-[11px] font-extrabold"
           >
             Points &amp; Coordonnées
           </button>
@@ -302,9 +302,9 @@ export function WorkflowsDrawer({ onClose }: { onClose: () => void }) {
       : "En test · Passerelle en attente";
 
   const optBtn = (active: boolean) =>
-    `rounded-xl px-2.5 py-2 border text-[11px] font-extrabold transition-all text-center ${
+    `hud-action rounded-xl px-2.5 py-2 border text-[11px] font-extrabold transition-all text-center ${
       active
-        ? "bg-mint border-brand text-brandtext shadow-sm"
+        ? "hud-primary bg-mint border-brand text-brandtext shadow-sm"
         : "bg-surface/80 border-line text-ink hover:bg-mint/45"
     }`;
 
@@ -324,20 +324,20 @@ export function WorkflowsDrawer({ onClose }: { onClose: () => void }) {
           <button
             type="button"
             onClick={() => setWorkflowsTab("params")}
-            className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold transition-all ${
-              workflowsTab === "params" ? "bg-brand text-white shadow-sm" : "text-muted hover:text-ink"
+            className={`hud-action px-3 py-1.5 rounded-xl text-[11px] font-extrabold transition-all ${
+              workflowsTab === "params" ? "hud-primary" : ""
             }`}
           >
-            ⚙ Paramètres Workflows
+            <SettingsIcon /> Paramètres Workflows
           </button>
           <button
             type="button"
             onClick={() => setWorkflowsTab("nodes")}
-            className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold transition-all ${
-              workflowsTab === "nodes" ? "bg-brand text-white shadow-sm" : "text-muted hover:text-ink"
+            className={`hud-action px-3 py-1.5 rounded-xl text-[11px] font-extrabold transition-all ${
+              workflowsTab === "nodes" ? "hud-primary" : ""
             }`}
           >
-            ⑂ Nœuds &amp; Liaisons ({totalNodes})
+            <WorkflowIcon /> Nœuds &amp; Liaisons ({totalNodes})
           </button>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -351,9 +351,9 @@ export function WorkflowsDrawer({ onClose }: { onClose: () => void }) {
               href={ABAFUSION_GRAPHS[activeWorkflow].automationUrl}
               target="_blank"
               rel="noreferrer"
-              className="px-3 py-1.5 rounded-xl bg-brand text-white text-[11px] font-extrabold shadow-sm hover:opacity-95 transition-opacity"
+              className="hud-action hud-primary px-3 py-1.5 text-[11px] font-extrabold hover:opacity-95"
             >
-              Ouvrir dans Fusion AI (WF{activeWorkflow}) ↗
+              Ouvrir dans Fusion AI (WF{activeWorkflow}) <LinkIcon size={13} />
             </a>
           )}
         </div>
@@ -382,13 +382,13 @@ export function WorkflowsDrawer({ onClose }: { onClose: () => void }) {
               >
                 <div className="flex items-center justify-between text-[10px] font-extrabold text-brandtext uppercase">
                   <span>{wf.title}</span>
-                  <span>{isActive ? "● Actif" : isDone ? "✓ Testé" : wf.status}</span>
+                  <span>{isActive ? <><CircleIcon size={10} /> Actif</> : isDone ? <><CheckCircleIcon /> Testé</> : wf.status}</span>
                 </div>
                 <div className="text-[13px] font-black text-ink mt-0.5">{wf.modules}</div>
               </button>
               {idx < WORKFLOW_METAS.length - 1 && (
                 <span className="hidden sm:inline text-base font-black text-brand shrink-0">
-                  {idx === 1 ? "⇄" : "→"}
+                  {idx === 1 ? <SwapIcon /> : <ArrowRightIcon />}
                 </span>
               )}
             </div>
@@ -515,9 +515,9 @@ export function WorkflowsDrawer({ onClose }: { onClose: () => void }) {
                           href={tbl.url}
                           target="_blank"
                           rel="noreferrer"
-                          className="text-[9.5px] font-extrabold px-2 py-0.5 rounded-md bg-mint/75 border border-brand/25 text-brandtext hover:bg-mint transition-colors"
+                          className="hud-action text-[9.5px] font-extrabold px-2 py-0.5"
                         >
-                          {tbl.label} ↗
+                          {tbl.label} <LinkIcon size={13} />
                         </a>
                       ))}
                     </div>
@@ -533,17 +533,17 @@ export function WorkflowsDrawer({ onClose }: { onClose: () => void }) {
               <button
                 type="button"
                 onClick={() => setShowTechConfig(true)}
-                className="px-3 py-1.5 rounded-xl bg-surface border border-line text-ink text-[11px] font-extrabold hover:bg-mint/55 transition-colors shadow-sm"
+                className="hud-action px-3 py-1.5 text-[11px] font-extrabold"
               >
-                ⚙ Config Technique (Passerelle / Auth / M07)
+                <SettingsIcon /> Config Technique (Passerelle / Auth / M07)
               </button>
               <a
                 href={AIRTABLE_BASE_URL}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface border border-line text-ink text-[11px] font-extrabold hover:bg-mint/55 transition-colors shadow-sm"
+                className="hud-action gap-1.5 px-3 py-1.5 text-[11px] font-extrabold"
               >
-                Ouvrir Airtable (6 tables) ↗
+                Ouvrir Airtable (6 tables) <LinkIcon size={13} />
               </a>
               <span className="hidden md:inline text-[10px] font-semibold text-muted">
                 ● En mode Live, « À calculer » se met à jour depuis FastAPI
@@ -553,16 +553,16 @@ export function WorkflowsDrawer({ onClose }: { onClose: () => void }) {
               <button
                 type="button"
                 onClick={() => void syncOrConnectGateway()}
-                className="px-3 py-1.5 rounded-xl bg-surface/90 border border-brand text-brandtext text-[11px] font-extrabold hover:bg-mint/60"
+                className="hud-action px-3 py-1.5 text-[11px] font-extrabold"
               >
-                {isLive ? "↻ Sync FastAPI" : "⚡ Synchroniser"}
+                <RefreshIcon /> {isLive ? "Sync FastAPI" : "Synchroniser"}
               </button>
               <button
                 type="button"
                 onClick={() => void launchWf01Fusion()}
-                className="px-3.5 py-1.5 rounded-xl bg-brand text-white text-[11px] font-extrabold shadow-sm hover:opacity-95"
+                className="hud-action hud-primary px-3.5 py-1.5 text-[11px] font-extrabold hover:opacity-95"
               >
-                ▶ Lancer WF01
+                <PlayIcon /> Lancer WF01
               </button>
             </div>
           </div>
@@ -583,7 +583,7 @@ export function WorkflowsDrawer({ onClose }: { onClose: () => void }) {
                 <div className="flex items-center justify-between gap-2 pb-2 border-b border-line/70">
                   <div>
                     <h3 className="text-[14px] font-black text-ink">
-                      ⚙ Config Technique (Passerelle · Timeouts · Incidents · Bilan)
+                      <SettingsIcon /> Config Technique (Passerelle · Timeouts · Incidents · Bilan)
                     </h3>
                     <p className="text-[10.5px] font-semibold text-muted">
                       Réglages réseau &amp; sécurité synchronisés avec FastAPI (cachés de la vue principale)
@@ -593,9 +593,9 @@ export function WorkflowsDrawer({ onClose }: { onClose: () => void }) {
                     type="button"
                     onClick={() => setShowTechConfig(false)}
                     aria-label="Fermer Config Technique"
-                    className="w-8 h-8 rounded-xl border border-line bg-surface text-ink font-extrabold hover:bg-mint"
+                    className="hud-orb"
                   >
-                    ×
+                    <CloseIcon />
                   </button>
                 </div>
 
@@ -623,7 +623,7 @@ export function WorkflowsDrawer({ onClose }: { onClose: () => void }) {
                         }}
                         className={optBtn(wfGatewayMode === "test_webhook")}
                       >
-                        {wfGatewayMode === "test_webhook" ? "● " : "○ "}Mode Test (webhook.site)
+                        {wfGatewayMode === "test_webhook" ? <CheckCircleIcon size={12} /> : <CircleIcon size={12} />}Mode Test (webhook.site)
                       </button>
                       <button
                         type="button"
@@ -633,7 +633,7 @@ export function WorkflowsDrawer({ onClose }: { onClose: () => void }) {
                         }}
                         className={optBtn(wfGatewayMode === "fastapi_live")}
                       >
-                        {wfGatewayMode === "fastapi_live" ? "● " : "○ "}Passerelle FastAPI (Live)
+                        {wfGatewayMode === "fastapi_live" ? <CheckCircleIcon size={12} /> : <CircleIcon size={12} />}Passerelle FastAPI (Live)
                       </button>
                     </div>
                     <div className="grid grid-cols-2 gap-1.5">
@@ -642,14 +642,14 @@ export function WorkflowsDrawer({ onClose }: { onClose: () => void }) {
                         onClick={() => setWorkflowSetting("wfWebhookAuth", "none")}
                         className={optBtn(wfWebhookAuth === "none")}
                       >
-                        {wfWebhookAuth === "none" ? "● " : "○ "}Auth : Aucun (test)
+                        {wfWebhookAuth === "none" ? <CheckCircleIcon size={12} /> : <CircleIcon size={12} />}Auth : Aucun (test)
                       </button>
                       <button
                         type="button"
                         onClick={() => setWorkflowSetting("wfWebhookAuth", "bearer")}
                         className={optBtn(wfWebhookAuth === "bearer")}
                       >
-                        {wfWebhookAuth === "bearer" ? "● " : "○ "}Token Bearer
+                        {wfWebhookAuth === "bearer" ? <CheckCircleIcon size={12} /> : <CircleIcon size={12} />}Token Bearer
                       </button>
                     </div>
                   </div>
@@ -666,14 +666,14 @@ export function WorkflowsDrawer({ onClose }: { onClose: () => void }) {
                         onClick={() => setWorkflowSetting("wfAgeMode", "service_2s")}
                         className={optBtn(wfAgeMode === "service_2s")}
                       >
-                        {wfAgeMode === "service_2s" ? "● " : "○ "}AGE_MAX_S : Service (2 s)
+                        {wfAgeMode === "service_2s" ? <CheckCircleIcon size={12} /> : <CircleIcon size={12} />}AGE_MAX_S : Service (2 s)
                       </button>
                       <button
                         type="button"
                         onClick={() => setWorkflowSetting("wfAgeMode", "test_illimite")}
                         className={optBtn(wfAgeMode === "test_illimite")}
                       >
-                        {wfAgeMode === "test_illimite" ? "● " : "○ "}Test (31536000 s)
+                        {wfAgeMode === "test_illimite" ? <CheckCircleIcon size={12} /> : <CircleIcon size={12} />}Test (31536000 s)
                       </button>
                     </div>
                     <div>
@@ -744,14 +744,14 @@ export function WorkflowsDrawer({ onClose }: { onClose: () => void }) {
                         onClick={() => setWorkflowSetting("wfM07StopPolicy", "arret_liste")}
                         className={optBtn(wfM07StopPolicy === "arret_liste")}
                       >
-                        {wfM07StopPolicy === "arret_liste" ? "● " : "○ "}Arrêt ARRET (collision/échec…)
+                        {wfM07StopPolicy === "arret_liste" ? <CheckCircleIcon size={12} /> : <CircleIcon size={12} />}Arrêt ARRET (collision/échec…)
                       </button>
                       <button
                         type="button"
                         onClick={() => setWorkflowSetting("wfM07StopPolicy", "all_incidents")}
                         className={optBtn(wfM07StopPolicy === "all_incidents")}
                       >
-                        {wfM07StopPolicy === "all_incidents" ? "● " : "○ "}Arrêt sur tout incident
+                        {wfM07StopPolicy === "all_incidents" ? <CheckCircleIcon size={12} /> : <CircleIcon size={12} />}Arrêt sur tout incident
                       </button>
                     </div>
                     <div className="grid grid-cols-3 gap-1.5">
@@ -771,7 +771,7 @@ export function WorkflowsDrawer({ onClose }: { onClose: () => void }) {
                           }}
                           className={optBtn(wfM07AlertChannel === ch.id)}
                         >
-                          {wfM07AlertChannel === ch.id ? "● " : "○ "}
+                          {wfM07AlertChannel === ch.id ? <CheckCircleIcon size={12} /> : <CircleIcon size={12} />}
                           {ch.label}
                         </button>
                       ))}
@@ -794,14 +794,14 @@ export function WorkflowsDrawer({ onClose }: { onClose: () => void }) {
                         onClick={() => setWorkflowSetting("wfM08DataSource", "test_data")}
                         className={optBtn(wfM08DataSource === "test_data")}
                       >
-                        {wfM08DataSource === "test_data" ? "● " : "○ "}Données de test
+                        {wfM08DataSource === "test_data" ? <CheckCircleIcon size={12} /> : <CircleIcon size={12} />}Données de test
                       </button>
                       <button
                         type="button"
                         onClick={() => setWorkflowSetting("wfM08DataSource", "airtable_live")}
                         className={optBtn(wfM08DataSource === "airtable_live")}
                       >
-                        {wfM08DataSource === "airtable_live" ? "● " : "○ "}Airtable Live (run_id)
+                        {wfM08DataSource === "airtable_live" ? <CheckCircleIcon size={12} /> : <CircleIcon size={12} />}Airtable Live (run_id)
                       </button>
                     </div>
                     <div className="flex items-center justify-between text-[10.5px] font-bold text-ink pt-0.5">
@@ -830,7 +830,7 @@ export function WorkflowsDrawer({ onClose }: { onClose: () => void }) {
                       void syncOrConnectGateway();
                       setShowTechConfig(false);
                     }}
-                    className="px-4 py-1.5 rounded-xl bg-brand text-white text-[11px] font-extrabold shadow-sm hover:opacity-95"
+                    className="hud-action hud-primary px-4 py-1.5 text-[11px] font-extrabold hover:opacity-95"
                   >
                     Enregistrer &amp; Fermer
                   </button>
@@ -873,9 +873,9 @@ export function WorkflowsDrawer({ onClose }: { onClose: () => void }) {
             <button
               type="button"
               onClick={() => setNodesViewMode("canvas")}
-              className="px-2.5 py-1 rounded-full text-[10.5px] font-extrabold border border-brand bg-mint text-brandtext hover:opacity-90"
+              className="hud-action px-2.5 py-1 text-[10.5px] font-extrabold hover:opacity-90"
             >
-              ⑂ Graphe Fusion AI 1:1
+              <WorkflowIcon /> Graphe Fusion AI 1:1
             </button>
           </div>
 
@@ -924,33 +924,79 @@ export function WorkflowsDrawer({ onClose }: { onClose: () => void }) {
 
 export function VisionDrawer({ onClose }: { onClose: () => void }) {
   const openDrawer = useStore((s) => s.openDrawer);
+  const pc = useStore(s => s.visionSourceMode === "pc_usb");
+  const usbVisionUrl = useStore((s) => s.usbVisionUrl);
+  const setUsbVisionUrl = useStore((s) => s.setUsbVisionUrl);
+  const snap = useStore((s) => s.snapshot);
+  const pushToast = useStore((s) => s.pushToast);
+  const visionRgb = snap.visionImages?.rgb ?? null;
   const { frame, status, capture } = useVisionLive();
-  const imageUrl = useFrameUrl(frame?.image);
-  const isLive = status === "live" && Boolean(frame);
+  const frameUrl = useFrameUrl(frame?.image);
+  const displayUrl = frameUrl ?? visionRgb;
+  const isLive = (status === "live" && Boolean(frame)) || Boolean(visionRgb);
+  const [urlInput, setUrlInput] = useState(usbVisionUrl);
+
+  const pairsList = frame?.pairs.length
+    ? frame.pairs
+    : snap.pairs.pairs.map((p) => ({
+        id: p.stitch_id,
+        entry_px: [p.E.x, p.E.y] as [number, number],
+        exit_px: [p.X.x, p.X.y] as [number, number],
+      }));
+  const width = frame?.width ?? snap.camera.resolution?.w ?? 640;
+  const height = frame?.height ?? snap.camera.resolution?.h ?? 480;
 
   return (
     <DrawerShell
       side="left"
       wide
-      title="Vision IA · Résultats en direct"
-      subtitle="Caméra du téléphone · Points d'entrée et de sortie en pixels"
+      title="Vision IA · Caméra USB Directe"
+      subtitle={pc ? "Caméra locale · Vidéo directe" : "Caméra USB robot (Mustapha) · Détection IA temps réel (E → X)"}
       badge={LEFT_RAIL_ITEMS[2]!.icon}
-      statusText={isLive ? "Flux actif" : "En attente"}
+      statusText={pc ? "Caméra PC (USB)" : isLive ? "Flux USB actif" : "En attente"}
       statusTone={isLive ? "live" : "warn"}
       onClose={onClose}
     >
-      {frame && imageUrl ? (
-        <div className="grid md:grid-cols-[225px_1fr] gap-4 items-stretch">
+      <CameraSourceSwitch />
+      <div className="flex flex-wrap gap-2 mb-3">
+        <input
+          type="url"
+          aria-label="URL flux caméra USB Mustapha"
+          value={urlInput}
+          onChange={(e) => setUrlInput(e.target.value)}
+          className="flex-1 min-w-[220px] rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-mono text-ink"
+          placeholder="http://100.x.x.x:8080/..."
+        />
+        <button
+          type="button"
+          onClick={() => {
+            setUsbVisionUrl(urlInput);
+            pushToast("URL Caméra USB Mustapha mise à jour.");
+          }}
+          className="hud-action px-3.5 py-1.5 text-xs font-extrabold"
+        >
+          Appliquer URL
+        </button>
+        <button type="button" className="hud-action px-3.5 py-1.5 text-xs font-extrabold"
+          onClick={() => {
+            setUrlInput(VISION_DASHBOARD_URL);
+            setUsbVisionUrl(VISION_DASHBOARD_URL);
+          }}>
+          Défaut
+        </button>
+      </div>
+      {pc ? <PcCameraPanel /> : displayUrl ? (
+        <div className="grid md:grid-cols-[240px_1fr] gap-4 items-stretch">
           <div className="rounded-2xl bg-[#081820]/85 border border-brand/35 p-2 flex flex-col gap-1.5">
-            <div className="relative w-full aspect-[3/4] rounded-xl overflow-hidden bg-[#040E14]">
-              <img src={imageUrl} alt="Prédiction en direct" className="w-full h-full object-contain" />
+            <div className="relative w-full aspect-[4/3] rounded-xl overflow-hidden bg-[#040E14]">
+              <img src={displayUrl} alt="Caméra USB Mustapha en direct" className="w-full h-full object-contain" />
               <span className="absolute top-2 left-2 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#0C232C]/90 text-[#6EE7B7] border border-[#14C38E]/50">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#14C38E] animate-pulse" />
-                LIVE · {frame.width}×{frame.height}
+                USB LIVE · {width}×{height}
               </span>
             </div>
             <div className="flex justify-between text-[10px] font-bold text-[#9DB4BE] px-1">
-              <span>Format réel</span>
+              <span>Modèle {snap.observation.model}</span>
               <span>Origine haut-gauche</span>
             </div>
           </div>
@@ -959,22 +1005,22 @@ export function VisionDrawer({ onClose }: { onClose: () => void }) {
             <div className="grid grid-cols-3 gap-2">
               <div className="rounded-xl bg-surface/85 border border-line/70 px-3 py-2">
                 <div className="text-[10px] font-extrabold uppercase text-muted">Résolution</div>
-                <div className="text-[13px] font-black text-brandtext mt-0.5">{frame.width} × {frame.height} px</div>
+                <div className="text-[13px] font-black text-brandtext mt-0.5">{width} × {height} px</div>
               </div>
               <div className="rounded-xl bg-surface/85 border border-line/70 px-3 py-2">
                 <div className="text-[10px] font-extrabold uppercase text-muted">Paires détectées</div>
-                <div className="text-[13px] font-black text-brandtext mt-0.5">{frame.pairs.length} paire(s)</div>
+                <div className="text-[13px] font-black text-brandtext mt-0.5">{pairsList.length} paire(s)</div>
               </div>
               <div className="rounded-xl bg-surface/85 border border-line/70 px-3 py-2">
-                <div className="text-[10px] font-extrabold uppercase text-muted">Repère</div>
-                <div className="text-[13px] font-black text-brandtext mt-0.5">X→ droite · Y↓ bas</div>
+                <div className="text-[10px] font-extrabold uppercase text-muted">Source</div>
+                <div className="text-[13px] font-black text-brandtext mt-0.5">Caméra USB IA</div>
               </div>
             </div>
 
-            <div className={`max-h-[210px] overflow-y-auto pr-1 ${frame.pairs.length > 3 ? "grid sm:grid-cols-2 gap-1.5" : "space-y-1.5"}`}>
-              {frame.pairs.length ? (
-                frame.pairs.map((p) => {
-                  const compact = frame.pairs.length > 3;
+            <div className={`max-h-[210px] overflow-y-auto pr-1 ${pairsList.length > 3 ? "grid sm:grid-cols-2 gap-1.5" : "space-y-1.5"}`}>
+              {pairsList.length ? (
+                pairsList.map((p) => {
+                  const compact = pairsList.length > 3;
                   return (
                     <div
                       key={p.id}
@@ -990,7 +1036,7 @@ export function VisionDrawer({ onClose }: { onClose: () => void }) {
                         <span className="px-1.5 py-0.5 rounded-lg bg-[#FCE8E6] text-[#9E211B] dark:bg-[#3B181C] dark:text-[#FCA5A5]">
                           {compact ? `(${p.entry_px.join(",")})` : `E (${p.entry_px.join(", ")})`}
                         </span>
-                        <span className="text-muted">→</span>
+                        <span className="text-muted"><ArrowRightIcon /></span>
                         <span className="px-1.5 py-0.5 rounded-lg bg-[#E3F0FC] text-[#1557B0] dark:bg-[#102944] dark:text-[#93C5FD]">
                           {compact ? `(${p.exit_px.join(",")})` : `X (${p.exit_px.join(", ")})`}
                         </span>
@@ -1000,33 +1046,28 @@ export function VisionDrawer({ onClose }: { onClose: () => void }) {
                 })
               ) : (
                 <div className="rounded-xl bg-surface/85 border border-line/70 px-3 py-2.5 text-xs text-muted sm:col-span-2">
-                  Image reçue · Aucune paire détectée sur cette frame.
+                  Flux USB actif · Aucune paire détectée sur cette frame.
                 </div>
               )}
             </div>
 
-            <p className="text-[11px] font-semibold text-muted">
-              Coordonnées actualisées en temps réel · Aucune commande robot transmise depuis cet aperçu.
-            </p>
-
-            <div className="flex flex-wrap gap-2.5">
+            <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={() => openDrawer("wallcam")}
-                className="px-4 py-2 rounded-xl bg-surface/90 border border-brand text-brandtext text-xs font-extrabold hover:bg-mint/60 transition-colors"
+                className="hud-action px-4 py-2 text-xs font-extrabold"
               >
-                Connecter QR ↗
+                Ouvrir Caméra USB IA <LinkIcon size={13} />
               </button>
               <button
                 type="button"
                 onClick={() => {
-                  if (Date.now() - frame.capturedAt >= 5000) return;
-                  capture();
+                  if (frame && Date.now() - frame.capturedAt < 5000) capture();
                   openDrawer("decision");
                 }}
-                className="flex-1 px-4 py-2 rounded-xl bg-gradient-to-br from-[#0D9B97] to-[#097A77] text-white text-xs font-extrabold shadow hover:opacity-95"
+                className="hud-action hud-primary flex-1 px-4 py-2 text-xs font-extrabold hover:opacity-95"
               >
-                Figer l&apos;image → Décision ✓
+                Figer l&apos;image <ArrowRightIcon /> Décision <CheckCircleIcon />
               </button>
             </div>
           </div>
@@ -1035,35 +1076,36 @@ export function VisionDrawer({ onClose }: { onClose: () => void }) {
         <div className="rounded-2xl bg-surface/85 border border-line/70 p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div className="text-xs font-extrabold text-brandtext">Aucune image reçue pour l&apos;instant</div>
+              <div className="text-xs font-extrabold text-brandtext">Flux direct Caméra USB (Mustapha + Modèle IA)</div>
               <p className="text-xs text-muted mt-0.5">
-                Résultats du téléphone en direct. Les coordonnées sont actualisées à chaque image.
+                La caméra USB embarque directement le modèle de détection : aucun scan QR requis.
               </p>
             </div>
             <span className="px-2.5 py-1 rounded-full text-[10.5px] font-extrabold bg-warnbg text-warntext">
-              En attente de flux
+              En attente de flux USB
             </span>
           </div>
+
           <div className="grid sm:grid-cols-3 gap-2 text-xs">
             <div className="rounded-xl bg-surface/80 border border-line/60 p-2.5">
-              <strong className="text-brandtext">1. Connecter QR</strong>
-              <p className="text-[11px] text-muted mt-0.5">Ouvrez le QR code et scannez-le avec le téléphone.</p>
+              <strong className="text-brandtext">1. Caméra USB Robot</strong>
+              <p className="text-[11px] text-muted mt-0.5">Flux vidéo direct avec le modèle déjà chargé chez Mustapha.</p>
             </div>
             <div className="rounded-xl bg-surface/80 border border-line/60 p-2.5">
-              <strong className="text-brandtext">2. Caméra Live</strong>
-              <p className="text-[11px] text-muted mt-0.5">Appuyez sur Start camera et autorisez la vidéo.</p>
+              <strong className="text-brandtext">2. Paires E → X</strong>
+              <p className="text-[11px] text-muted mt-0.5">Détection en temps réel affichée sur l&apos;écran mural 3D.</p>
             </div>
             <div className="rounded-xl bg-surface/80 border border-line/60 p-2.5">
-              <strong className="text-brandtext">3. Repère pixels</strong>
-              <p className="text-[11px] text-muted mt-0.5">Origine en haut à gauche · X droite, Y bas.</p>
+              <strong className="text-brandtext">3. Validation M04</strong>
+              <p className="text-[11px] text-muted mt-0.5">Autorisation point par point sans scan téléphone.</p>
             </div>
           </div>
           <button
             type="button"
             onClick={() => openDrawer("wallcam")}
-            className="px-4 py-2 rounded-xl bg-brand text-white text-xs font-extrabold shadow hover:opacity-95"
+            className="hud-action hud-primary px-4 py-2 text-xs font-extrabold hover:opacity-95"
           >
-            Connecter le téléphone par QR ↗
+            Ouvrir le flux Caméra USB Live <LinkIcon size={13} />
           </button>
         </div>
       )}
@@ -1073,18 +1115,24 @@ export function VisionDrawer({ onClose }: { onClose: () => void }) {
 
 export function TelemetrieDrawer({ onClose }: { onClose: () => void }) {
   const {
-    snapshot: snap, twinJoints, setTwinJoint, setTwinGripper, syncTwinPose, resetTwinPose, sutureProgress, setSutureProgress,
+    snapshot: snap, twinJoints, setTwinJoint, twinGripper, setTwinGripper, syncTwinPose, resetTwinPose, sutureProgress, setSutureProgress,
   } = useStore();
   const rows = buildJointRows(snap.joints, twinJoints);
-  const [efforts] = useState(["1,2 Nm", "0,9 Nm", "0,6 Nm", "1,1 Nm", "1,4 Nm", "0,2 Nm"]);
-  const baseTargets = [-15.0, 34.2, 18.5, -22.4, -56.0, 14.0];
+  const [efforts] = useState(["1,0 Nm", "3,4 Nm", "5,9 Nm", "1,0 Nm"]);
+  const baseTargets = [0.0, -22.95, 48.75, 0.0];
+  const limits: readonly [number, number][] = [
+    [-90, 90],
+    [-90, 90],
+    [-90, 120],
+    [-90, 90],
+  ];
 
   return (
     <DrawerShell
       side="left"
       wide
-      title="Télémétrie articulaire 6-DOF · /joint_states"
-      subtitle="Suivi visuel temps réel des 6 axes · Erreur = actuel − cible · Solveur IK vérifié (0,25 mm)"
+      title="Télémétrie articulaire 4-DOF · /joint_states"
+      subtitle="Suivi visuel temps réel des 4 axes (J1, J2, J3, J6) · J4/J5 retirés · Solveur IK 4-DOF"
       badge={LEFT_RAIL_ITEMS[3]!.icon}
       statusText="60 FPS · Synchronisé"
       onClose={onClose}
@@ -1103,11 +1151,12 @@ export function TelemetrieDrawer({ onClose }: { onClose: () => void }) {
         {rows.map((j, idx) => {
           const deg = twinJoints[idx] ?? 0;
           const isZero = Math.abs(deg) < 0.05 && sutureProgress === 0;
-          const targetVal = isZero ? baseTargets[idx]! : deg;
-          const actualVal = isZero ? (idx % 3 === 0 ? targetVal + 0.1 : targetVal) : deg;
-          const errVal = actualVal - targetVal;
-          const pct = Math.max(4, Math.min(96, ((actualVal + 90) / 180) * 100));
-          const shortLabels = ["J1 Base", "J2 Épaule", "J3 Coude", "J4 Poignet", "J5 Rotation", "J6 Pince"];
+          const targetVal = isZero ? (baseTargets[idx] ?? 0) : deg;
+          const actualVal = deg;
+          const errVal = isZero ? 0.0 : actualVal - targetVal;
+          const [minDeg, maxDeg] = limits[idx] ?? [-90, 90];
+          const pct = Math.max(4, Math.min(96, ((actualVal - minDeg) / (maxDeg - minDeg)) * 100));
+          const shortLabels = ["J1 Base (1:1)", "J2 Épaule (4:1)", "J3 Coude (7:1)", "J6 Pince (1:1)"];
 
           return (
             <div
@@ -1120,7 +1169,10 @@ export function TelemetrieDrawer({ onClose }: { onClose: () => void }) {
               <span className="text-brandtext">{errVal >= 0 ? `+${errVal.toFixed(1).replace(".", ",")}` : errVal.toFixed(1).replace(".", ",")}°</span>
               <div className="relative flex items-center">
                 <div className="w-full h-2 rounded-full bg-ink/10 relative">
-                  <div className="absolute left-1/2 -top-0.5 -bottom-0.5 w-0.5 bg-ink/25" />
+                  <div
+                    className="absolute -top-0.5 -bottom-0.5 w-0.5 bg-ink/25"
+                    style={{ left: `${((0 - minDeg) / (maxDeg - minDeg)) * 100}%` }}
+                  />
                   <div
                     className="absolute -top-1 w-3.5 h-3.5 rounded-full bg-brand border-2 border-white shadow -translate-x-1/2 pointer-events-none"
                     style={{ left: `${pct}%` }}
@@ -1129,15 +1181,15 @@ export function TelemetrieDrawer({ onClose }: { onClose: () => void }) {
                 <input
                   type="range"
                   aria-label={shortLabels[idx] ?? j.name}
-                  min={-90}
-                  max={90}
+                  min={minDeg}
+                  max={maxDeg}
                   step={0.5}
                   value={deg}
                   onChange={(e) => setTwinJoint(idx, Number(e.target.value))}
                   className="absolute inset-0 opacity-0 cursor-pointer"
                 />
               </div>
-              <span className="text-ink">{efforts[idx] ?? "0,8 Nm"}</span>
+              <span className="text-ink">{efforts[idx] ?? "1,0 Nm"}</span>
               <span className="inline-flex items-center justify-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#D7F5EE] text-[#097A5C] dark:bg-[#123A36] dark:text-[#6EE7B7]">
                 OK
               </span>
@@ -1163,13 +1215,22 @@ export function TelemetrieDrawer({ onClose }: { onClose: () => void }) {
           />
           <span className="font-black text-ink w-12 text-right">{sutureProgress.toFixed(1)} / 9</span>
         </div>
-        <button
-          type="button"
-          onClick={resetTwinPose}
-          className="px-3 py-1 rounded-lg bg-mint text-brandtext font-extrabold text-[11px] hover:opacity-90"
-        >
-          Pose zéro CAD
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => syncTwinPose([0, -22.95, 48.75, 0], twinGripper, sutureProgress)}
+            className="hud-action px-3 py-1 font-extrabold text-[11px]"
+          >
+            Pose CAO
+          </button>
+          <button
+            type="button"
+            onClick={resetTwinPose}
+            className="hud-action px-3 py-1 font-extrabold text-[11px] hover:opacity-90"
+          >
+            Pose Zéro (L)
+          </button>
+        </div>
       </div>
     </DrawerShell>
   );

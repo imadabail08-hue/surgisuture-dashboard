@@ -51,15 +51,15 @@ _V3_KEYFRAMES_PATH = Path(__file__).with_name("suture_keyframes_v3.json")
 try:
     _V3_KEYFRAMES: list[list[object]] = json.loads(_V3_KEYFRAMES_PATH.read_text(encoding="utf-8"))
 except Exception:
-    _V3_KEYFRAMES = [[0.0, [0.0] * 6, 0.2978]]
+    _V3_KEYFRAMES = [[0.0, [0.0] * 4, 0.2978]]
 
 
 def compute_v3_pose(progress: float) -> tuple[list[float], float]:
-    """Interpole la cinématique 6-DOF + pince exacte de Blender V3 (SUTURE_KEYFRAMES)."""
+    """Interpole la cinématique 4-DOF [J1, J2, J3, J6] + pince (suture_keyframes_v3.json)."""
     p = max(0.0, min(9.0, float(progress)))
     last_idx = len(_V3_KEYFRAMES) - 1
     if last_idx <= 0:
-        return ([0.0] * 6, 0.2978)
+        return ([0.0] * 4, 0.2978)
     f_idx = (p / 9.0) * last_idx
     i0 = min(last_idx, max(0, int(math.floor(f_idx))))
     i1 = min(last_idx, i0 + 1)
@@ -68,7 +68,7 @@ def compute_v3_pose(progress: float) -> tuple[list[float], float]:
     k1 = _V3_KEYFRAMES[i1]
     j0 = k0[1]  # type: ignore[index]
     j1 = k1[1]  # type: ignore[index]
-    joints = [round(float(j0[idx]) + (float(j1[idx]) - float(j0[idx])) * t, 2) for idx in range(6)]
+    joints = [round(float(j0[idx]) + (float(j1[idx]) - float(j0[idx])) * t, 2) for idx in range(4)]
     g0 = float(k0[2])  # type: ignore[arg-type]
     g1 = float(k1[2])  # type: ignore[arg-type]
     gripper = round(g0 + (g1 - g0) * t, 4)
@@ -116,7 +116,7 @@ def make_default_snapshot() -> SurgiSnapshot:
         stop=StopState(),
         journal=[],
         lastResponse=LastResponse(),
-        joints=JointStates(names=list(JOINT_NAMES), position=[None] * 6),
+        joints=JointStates(names=list(JOINT_NAMES), position=[None] * 4),
         visionImages=VisionImages(),
         auth=AuthState(),
         twin=TwinState(),
@@ -292,10 +292,10 @@ class GatewayState:
             operateur=operateur,
             expire_a=expire_a,
         )
-        self.snap.twin = TwinState(joints_deg=[0.0] * 6, gripper=0.2978, suture_progress=0.0, executing=False)
+        self.snap.twin = TwinState(joints_deg=[0.0] * 4, gripper=0.2978, suture_progress=0.0, executing=False)
         self.snap.joints = JointStates(
             names=list(JOINT_NAMES),
-            position=[0.0] * 6,
+            position=[0.0] * 4,
             unit="deg",
             stamp=now,
         )
@@ -591,7 +591,7 @@ class GatewayState:
         )
 
         async def _animate_stitch() -> None:
-            steps = max(8, int(duration_s * 24))
+            steps = max(8, int(duration_s * 45))
             start_prog = self.snap.twin.suture_progress
             per_point = 9.0 / max(1, ex.nb_points)
             target_prog = min(9.0, max(start_prog, ex.point_courant * per_point))
@@ -777,10 +777,10 @@ class GatewayState:
 
         # Réinitialise le jumeau 3D et le verrou d'accord pour suturer point par point
         self.snap.twin.suture_progress = 0.0
-        self.snap.twin.joints_deg = [0.0] * 6
+        self.snap.twin.joints_deg = [0.0] * 4
         self.snap.twin.gripper = 0.2978
         self.snap.twin.executing = False
-        self.snap.joints = JointStates(names=list(JOINT_NAMES), position=[0.0] * 6, unit="deg", stamp=utc_iso())
+        self.snap.joints = JointStates(names=list(JOINT_NAMES), position=[0.0] * 4, unit="deg", stamp=utc_iso())
         self.snap.auth.decision = "en_attente"
         self.snap.auth.authorized_run_id = None
         self.snap.auth.authorized_stitch_id = None

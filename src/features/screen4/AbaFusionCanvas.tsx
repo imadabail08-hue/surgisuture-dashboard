@@ -1,3 +1,4 @@
+import { AlertTriangleIcon, CheckCircleIcon, CloseIcon, CollapseIcon, ExpandIcon, LinkIcon, MinusIcon, PlusIcon, PlayIcon, RefreshIcon } from "@/design/icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LiveAdapter } from "@/adapters";
 import { useStore, type WorkflowId } from "@/store";
@@ -152,7 +153,7 @@ function StatusBadge({ status }: { status?: LiveNodeStatus }) {
         title="Exécuté (Live)"
         className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-[#10B981] text-white text-[10px] font-black flex items-center justify-center shadow ring-2 ring-white"
       >
-        ✓
+        <CheckCircleIcon />
       </span>
     );
   }
@@ -408,16 +409,16 @@ export function AbaFusionCanvas({
               href={graph.automationUrl}
               target="_blank"
               rel="noreferrer"
-              className="px-3 py-1.5 rounded-xl bg-brand text-white text-xs font-extrabold shadow-sm hover:opacity-95"
+              className="hud-action hud-primary px-3 py-1.5 text-xs font-extrabold hover:opacity-95"
             >
-              Ouvrir dans Fusion AI (WF{workflowId}) ↗
+              Ouvrir dans Fusion AI (WF{workflowId}) <LinkIcon size={13} />
             </a>
             <button
               type="button"
               onClick={() => setFullscreen(false)}
-              className="px-3 py-1.5 rounded-xl bg-surface border border-line text-xs font-extrabold text-ink hover:bg-mint/60"
+              className="hud-action px-3 py-1.5 text-xs font-extrabold"
             >
-              ✕ Réduire (Échap)
+              <CloseIcon /> Réduire (Échap)
             </button>
           </div>
         </div>
@@ -487,15 +488,15 @@ export function AbaFusionCanvas({
                   type="button"
                   onClick={resetPositions}
                   title="Réinitialiser les positions d'origine"
-                  className="px-2 py-1 rounded-lg bg-slate-50 dark:bg-[#0D2129] border border-slate-200 dark:border-line text-[10px] font-extrabold text-slate-800 dark:text-ink hover:bg-mint/60"
+                  className="hud-action px-2 py-1 text-[10px] font-extrabold"
                 >
-                  ↺ Réinit
+                  <RefreshIcon /> Réinit
                 </button>
               )}
               <button
                 type="button"
                 onClick={onSwitchToCards}
-                className="px-2 py-1 rounded-lg bg-slate-50 dark:bg-[#0D2129] border border-slate-200 dark:border-line text-[10px] font-extrabold text-slate-800 dark:text-ink hover:bg-mint/60"
+                className="hud-action px-2 py-1 text-[10px] font-extrabold"
               >
                 Vue Cartes
               </button>
@@ -504,15 +505,15 @@ export function AbaFusionCanvas({
                   type="button"
                   aria-label="Dézoomer graphe"
                   onClick={() => setZoom((z) => Math.max(0.4, Number((z - 0.1).toFixed(2))))}
-                  className="px-2 py-1 hover:bg-mint/60"
+                  className="hud-action px-2 py-1"
                 >
-                  −
+                  <MinusIcon />
                 </button>
                 <button
                   type="button"
                   onClick={() => setZoom(bounds.fit)}
                   title="Ajuster à la fenêtre"
-                  className="px-1.5 py-1 border-x border-slate-200 dark:border-line hover:bg-mint/60"
+                  className="hud-action px-1.5 py-1"
                 >
                   {Math.round(zoom * 100)}%
                 </button>
@@ -520,18 +521,18 @@ export function AbaFusionCanvas({
                   type="button"
                   aria-label="Zoomer graphe"
                   onClick={() => setZoom((z) => Math.min(1.5, Number((z + 0.1).toFixed(2))))}
-                  className="px-2 py-1 hover:bg-mint/60"
+                  className="hud-action px-2 py-1"
                 >
-                  +
+                  <PlusIcon />
                 </button>
               </div>
               <button
                 type="button"
                 onClick={() => setFullscreen((v) => !v)}
                 title={fullscreen ? "Réduire" : "Plein écran"}
-                className="px-2 py-1 rounded-lg bg-slate-50 dark:bg-[#0D2129] border border-slate-200 dark:border-line text-[10px] font-extrabold text-slate-800 dark:text-ink hover:bg-mint/60"
+                className="hud-action px-2 py-1 text-[10px] font-extrabold"
               >
-                {fullscreen ? "🗗 Réduire" : "⤢ Plein écran"}
+                {fullscreen ? <><CollapseIcon /> Réduire</> : <><ExpandIcon /> Plein écran</>}
               </button>
               <button
                 type="button"
@@ -645,7 +646,7 @@ export function AbaFusionCanvas({
                         }`}
                       >
                         <div className="flex items-center justify-between mb-1">
-                          <span className="text-[10.5px] font-extrabold text-slate-900 dark:text-ink">↻ {n.label}</span>
+                          <span className="text-[10.5px] font-extrabold text-slate-900 dark:text-ink"><RefreshIcon /> {n.label}</span>
                           <span className={`w-2 h-2 rounded-full ${isLive ? "bg-emerald-500 animate-pulse" : "bg-emerald-500"}`} />
                         </div>
                         <div className="rounded-lg bg-slate-50 dark:bg-[#08171D] border border-slate-200 dark:border-line px-2 py-1 font-mono text-[8.5px] text-slate-700 dark:text-muted leading-snug">
@@ -745,9 +746,9 @@ export function AbaFusionCanvas({
               <button
                 type="button"
                 onClick={() => void copyText(inspectContent, "code")}
-                className="px-2.5 py-1 rounded-lg bg-mint border border-brand/35 text-[10px] font-extrabold text-brandtext hover:opacity-90 shrink-0"
+                className="hud-action px-2.5 py-1 text-[10px] font-extrabold hover:opacity-90 shrink-0"
               >
-                {copiedKey === "code" ? "✓ Copié" : "Copier"}
+                {copiedKey === "code" ? <><CheckCircleIcon /> Copié</> : "Copier"}
               </button>
             </div>
 
@@ -757,7 +758,7 @@ export function AbaFusionCanvas({
                 <button
                   type="button"
                   onClick={() => onJumpToWorkflowNode(jumpMeta.targetWf, jumpMeta.targetNodeId)}
-                  className="px-2.5 py-1 rounded-lg bg-brand text-white text-[10px] font-extrabold shadow-sm hover:opacity-95"
+                  className="hud-action hud-primary px-2.5 py-1 text-[10px] font-extrabold hover:opacity-95"
                 >
                   {jumpMeta.label}
                 </button>
@@ -770,9 +771,9 @@ export function AbaFusionCanvas({
                     void copyText(webhookUrl, "url");
                     pushToast("URL Webhook copiée.");
                   }}
-                  className="px-2.5 py-1 rounded-lg bg-mint border border-brand/35 text-[10px] font-extrabold text-brandtext hover:opacity-90"
+                  className="hud-action px-2.5 py-1 text-[10px] font-extrabold hover:opacity-90"
                 >
-                  {copiedKey === "url" ? "✓ URL copiée" : "Copier URL Webhook"}
+                  {copiedKey === "url" ? <><CheckCircleIcon /> URL copiée</> : "Copier URL Webhook"}
                 </button>
               )}
 
@@ -780,9 +781,9 @@ export function AbaFusionCanvas({
                 <button
                   type="button"
                   onClick={onTriggerWf01}
-                  className="px-2.5 py-1 rounded-lg bg-brand text-white text-[10px] font-extrabold shadow-sm hover:opacity-95"
+                  className="hud-action hud-primary px-2.5 py-1 text-[10px] font-extrabold hover:opacity-95"
                 >
-                  ▶ Tester WF01
+                  <PlayIcon /> Tester WF01
                 </button>
               )}
 
@@ -790,9 +791,9 @@ export function AbaFusionCanvas({
                 <button
                   type="button"
                   onClick={onSimulateCollisionM07}
-                  className="px-2.5 py-1 rounded-lg bg-[#C74040] text-white text-[10px] font-extrabold shadow-sm hover:opacity-95"
+                  className="hud-action hud-danger px-2.5 py-1 text-[10px] font-extrabold hover:opacity-95"
                 >
-                  🚨 Simuler Collision M07
+                  <AlertTriangleIcon /> Simuler Collision M07
                 </button>
               )}
 
@@ -801,9 +802,9 @@ export function AbaFusionCanvas({
                   href={airtableUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="px-2.5 py-1 rounded-lg bg-mint border border-brand/35 text-[10px] font-extrabold text-brandtext hover:opacity-90"
+                  className="hud-action px-2.5 py-1 text-[10px] font-extrabold hover:opacity-90"
                 >
-                  Ouvrir table &quot;{airtableTable}&quot; Airtable ↗
+                  Ouvrir table &quot;{airtableTable}&quot; Airtable <LinkIcon size={13} />
                 </a>
               )}
             </div>

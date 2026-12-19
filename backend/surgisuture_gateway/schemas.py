@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Any, Literal, Optional
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 AdapterId = Literal["camera", "ai", "ros2", "automation", "gateway"]
 AdapterMode = Literal["demo", "live"]
@@ -13,10 +13,17 @@ JOINT_NAMES: tuple[str, ...] = (
     "J1_Pivot",
     "J2_Pivot",
     "J3_Pivot",
-    "J4_Pivot",
-    "J5_Pivot",
     "J6_Pivot",
 )
+
+
+def normalize_joints_4dof(values: list[float]) -> list[float]:
+    """Accepte soit 4 axes natifs [J1, J2, J3, J6], soit 6 axes hérités [J1..J6] (extrait J1, J2, J3, J6)."""
+    if len(values) == 4:
+        return [float(v) for v in values]
+    if len(values) == 6:
+        return [float(values[0]), float(values[1]), float(values[2]), float(values[5])]
+    raise ValueError(f"Attendu 4 axes (J1,J2,J3,J6) ou 6 axes hérités, reçu {len(values)}")
 
 
 class ConnectionStatus(BaseModel):
@@ -186,7 +193,7 @@ class LastResponse(BaseModel):
 
 class JointStates(BaseModel):
     names: list[str] = Field(default_factory=lambda: list(JOINT_NAMES))
-    position: list[Optional[float]] = Field(default_factory=lambda: [None] * 6)
+    position: list[Optional[float]] = Field(default_factory=lambda: [None] * 4)
     unit: Optional[Literal["rad", "deg"]] = None
     stamp: Optional[str] = None
 
@@ -209,7 +216,7 @@ class AuthState(BaseModel):
 
 
 class TwinState(BaseModel):
-    joints_deg: list[float] = Field(default_factory=lambda: [0.0] * 6)
+    joints_deg: list[float] = Field(default_factory=lambda: [0.0] * 4)
     gripper: float = 0.2978
     suture_progress: float = 0.0
     executing: bool = False
@@ -240,9 +247,16 @@ class AdapterTogglePayload(BaseModel):
 
 
 class TwinPoseCommand(BaseModel):
-    joints_deg: Optional[list[float]] = Field(default=None, min_length=6, max_length=6)
+    joints_deg: Optional[list[float]] = Field(default=None)
     gripper: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     suture_progress: Optional[float] = Field(default=None, ge=0.0, le=9.0)
+
+    @field_validator("joints_deg")
+    @classmethod
+    def _val_joints_deg(cls, v: Optional[list[float]]) -> Optional[list[float]]:
+        if v is None:
+            return None
+        return normalize_joints_4dof(v)
 
 
 class OperatorDecisionPayload(BaseModel):
@@ -269,12 +283,17 @@ class MustaphaAiPayload(BaseModel):
 
 
 class Ros2JointsPayload(BaseModel):
-    position: list[float] = Field(min_length=6, max_length=6)
+    position: list[float]
     unit: Literal["rad", "deg"] = "deg"
     stamp: Optional[str] = None
     gripper: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     suture_progress: Optional[float] = Field(default=None, ge=0.0, le=9.0)
     arm_state_label: Optional[str] = None
+
+    @field_validator("position")
+    @classmethod
+    def _val_position(cls, v: list[float]) -> list[float]:
+        return normalize_joints_4dof(v)
 
 
 class CameraFramePayload(BaseModel):

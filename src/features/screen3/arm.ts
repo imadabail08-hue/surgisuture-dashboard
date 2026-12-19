@@ -8,10 +8,10 @@ export interface JointDisplayRow {
   reductionV20: string;
 }
 
-const REDUCTION_BLENDER = ["direct (à conf.)", "4:1", "7:1", "direct (à conf.)", "4:1", "direct (à conf.)"] as const;
-const REDUCTION_V20 = ["direct", "1,7:1", "1:1", "direct", "2:1", "direct"] as const;
+const REDUCTION_BLENDER = ["1:1 (direct)", "4:1 (20T/60T)", "7:1 (12T/72T)", "1:1 (roulis)"] as const;
+const REDUCTION_V20 = ["1:1", "4:1", "7:1", "1:1"] as const;
 
-/** Formate les 6 articulations J1..J6 sans inventer de mesure ROS 2 (S3-16, S3-18, T-01). */
+/** Formate les 4 articulations actives J1, J2, J3, J6 sans inventer de mesure ROS 2 (J4 & J5 retirés). */
 export function buildJointRows(joints: JointStates, simDegs: readonly number[]): JointDisplayRow[] {
   return JOINT_NAMES.map((name, i) => {
     const val = joints.position[i];

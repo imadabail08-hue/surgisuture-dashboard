@@ -79,6 +79,11 @@ describe("tiroirs Pro (rails 4+4 & caméra murale)", () => {
     expect(useStore.getState().activeDrawer).toBeNull();
   });
 
+  it("gère l'URL directe de la caméra USB Vision IA (sans scan QR)", () => {
+    useStore.getState().setUsbVisionUrl("http://100.107.26.55:8080/video");
+    expect(useStore.getState().usbVisionUrl).toBe("http://100.107.26.55:8080/video");
+  });
+
   it("paramètres Workflows F-Automation (onglet, passerelle, timeouts, M07/M08)", () => {
     const st = useStore.getState();
     expect(st.workflowsTab).toBe("params");
@@ -98,5 +103,30 @@ describe("tiroirs Pro (rails 4+4 & caméra murale)", () => {
     expect(next.wfAgeMode).toBe("test_illimite");
     expect(next.wfM07AlertChannel).toBe("slack");
     expect(next.wfM08UseLlm).toBe(true);
+  });
+});
+
+describe("sources de vision", () => {
+  it("bascule entre Jetson et PC en conservant le lien modèle", () => {
+    const s = useStore.getState();
+    expect(s.visionSourceMode).toBe("url");
+    s.setVisionSourceMode("pc_usb");
+    expect(useStore.getState()).toMatchObject({ visionSourceMode: "pc_usb", usbVisionUrl: s.usbVisionUrl });
+    s.setVisionSourceMode("url");
+    expect(useStore.getState().visionSourceMode).toBe("url");
+  });
+  it("appliquer un lien réactive la source URL", () => {
+    const s = useStore.getState();
+    s.setVisionSourceMode("pc_usb");
+    s.setUsbVisionUrl(" https://example.test/video ");
+    expect(useStore.getState()).toMatchObject({ visionSourceMode: "url", usbVisionUrl: "https://example.test/video" });
+  });
+  it("sélectionne la caméra USB", () => {
+    const s = useStore.getState();
+    expect(s.pcCameraDeviceId).toBeNull();
+    s.setPcCameraDeviceId("usb-externe");
+    expect(useStore.getState()).toMatchObject({ pcCameraDeviceId: "usb-externe" });
+    s.setPcCameraDeviceId(null);
+    expect(useStore.getState().pcCameraDeviceId).toBeNull();
   });
 });

@@ -32,7 +32,7 @@ export function createMockSnapshot(): SurgiSnapshot {
     stop: { requested_at: null, confirmed: null, next_point_blocked: true, auto_resume_allowed: false },
     journal: [],
     lastResponse: { at: null, code: null },
-    joints: { names: [...JOINT_NAMES], position: [null, null, null, null, null, null], unit: null, stamp: null },
+    joints: { names: [...JOINT_NAMES], position: [null, null, null, null], unit: null, stamp: null },
   };
 }
 

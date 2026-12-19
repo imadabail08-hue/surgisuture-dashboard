@@ -204,9 +204,12 @@ def create_app(gateway_state: GatewayState | None = None) -> FastAPI:
     # --- WebSocket temps réel vers le Dashboard 3D et Blender ---
 
     @app.websocket("/ws/twin")
-    async def websocket_twin(ws: WebSocket) -> None:
+    async def websocket_twin(ws: WebSocket, lite: bool = False) -> None:
         await ws.accept()
-        queue: asyncio.Queue[SurgiSnapshot] = asyncio.Queue(maxsize=16)
+        queue: asyncio.Queue[SurgiSnapshot] = asyncio.Queue(maxsize=1)
+
+        def _serialize(snap: SurgiSnapshot) -> dict[str, object]:
+            return {"twin": snap.twin.model_dump()} if lite else snap.model_dump()
 
         async def _push(snap: SurgiSnapshot) -> None:
             if queue.full():
@@ -218,18 +221,18 @@ def create_app(gateway_state: GatewayState | None = None) -> FastAPI:
 
         unsub = state.subscribe(_push)
         try:
-            await ws.send_json(state.snap.model_dump())
+            await ws.send_json(_serialize(state.snap))
 
             async def _sender() -> None:
                 while True:
                     snap = await queue.get()
-                    await ws.send_json(snap.model_dump())
+                    await ws.send_json(_serialize(snap))
 
             send_task = asyncio.create_task(_sender())
             try:
                 while True:
                     msg = await ws.receive_json()
-                    if isinstance(msg, dict) and msg.get("type") == "twin_pose":
+                    if isinstance(msg, dict) and msg.get("type") in ("twin_pose", "twin_pose_v2"):
                         cmd = TwinPoseCommand.model_validate(msg.get("payload", {}))
                         await state.set_twin_pose(cmd)
             except WebSocketDisconnect:

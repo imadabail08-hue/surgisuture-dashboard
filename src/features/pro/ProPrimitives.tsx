@@ -1,3 +1,4 @@
+import { CameraIcon, CloseIcon, DecisionIcon, EyeIcon, FilePdfIcon, PulseIcon, SettingsIcon, ShieldIcon, WorkflowIcon } from "@/design/icons";
 import type { ReactNode } from "react";
 import type { ProDrawerId } from "@/store";
 
@@ -15,47 +16,25 @@ export const LEFT_RAIL_ITEMS: RailItemDef[] = [
     id: "params",
     label: "Paramètres",
     tag: "A-03 · 3 pts",
-    icon: (
-      <svg viewBox="0 0 24 24" className="w-6 h-6 stroke-current fill-none" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="12" cy="12" r="3" />
-        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.86 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-      </svg>
-    ),
+    icon: <SettingsIcon size={24} />,
   },
   {
     id: "workflows",
     label: "Workflows",
     tag: "57 nœuds",
-    icon: (
-      <svg viewBox="0 0 24 24" className="w-6 h-6 stroke-current fill-none" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-        <rect x="3" y="3" width="6" height="6" rx="1.5" />
-        <rect x="15" y="3" width="6" height="6" rx="1.5" />
-        <rect x="9" y="15" width="6" height="6" rx="1.5" />
-        <path d="M6 9v2a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V9" />
-        <path d="M12 13v2" />
-      </svg>
-    ),
+    icon: <WorkflowIcon size={24} />,
   },
   {
     id: "vision",
     label: "Vision IA",
     tag: "Points & coordonnées",
-    icon: (
-      <svg viewBox="0 0 24 24" className="w-6 h-6 stroke-current fill-none" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-        <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" />
-        <circle cx="12" cy="12" r="3" />
-      </svg>
-    ),
+    icon: <EyeIcon size={24} />,
   },
   {
     id: "telemetrie",
     label: "Télémétrie",
-    tag: "J1..J6",
-    icon: (
-      <svg viewBox="0 0 24 24" className="w-6 h-6 stroke-current fill-none" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-        <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-      </svg>
-    ),
+    tag: "J1..J3, J6",
+    icon: <PulseIcon size={24} />,
   },
 ];
 
@@ -64,46 +43,25 @@ export const RIGHT_RAIL_ITEMS: RailItemDef[] = [
     id: "vues",
     label: "Vues 3D",
     tag: "Caméras",
-    icon: (
-      <svg viewBox="0 0 24 24" className="w-6 h-6 stroke-current fill-none" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-        <path d="M23 7l-7 5 7 5V7z" />
-        <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
-      </svg>
-    ),
+    icon: <CameraIcon size={24} />,
   },
   {
     id: "decision",
     label: "Décision",
     tag: "Choix des points",
-    icon: (
-      <svg viewBox="0 0 24 24" className="w-6 h-6 stroke-current fill-none" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-        <path d="M9 11l3 3L22 4" />
-        <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
-      </svg>
-    ),
+    icon: <DecisionIcon size={24} />,
   },
   {
     id: "securite",
     label: "Sécurité",
     tag: "ROS 2",
-    icon: (
-      <svg viewBox="0 0 24 24" className="w-6 h-6 stroke-current fill-none" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-      </svg>
-    ),
+    icon: <ShieldIcon size={24} />,
   },
   {
     id: "bilans",
     label: "Bilans PDF",
     tag: "M08",
-    icon: (
-      <svg viewBox="0 0 24 24" className="w-6 h-6 stroke-current fill-none" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-        <polyline points="14 2 14 8 20 8" />
-        <line x1="16" y1="13" x2="8" y2="13" />
-        <line x1="16" y1="17" x2="8" y2="17" />
-      </svg>
-    ),
+    icon: <FilePdfIcon size={24} />,
   },
 ];
 
@@ -178,7 +136,7 @@ export function DrawerShell({
   return (
     <section
       aria-label={title}
-      className={`pointer-events-auto absolute top-1/2 -translate-y-1/2 z-30 rounded-[24px] p-5 bg-glass border border-[color:var(--c-glass-border)] backdrop-blur-[7px] shadow-2xl max-h-[calc(100vh-170px)] overflow-y-auto ${
+      className={`hud-glass pointer-events-auto absolute top-1/2 -translate-y-1/2 z-30 rounded-[24px] p-5 bg-glass border border-[color:var(--c-glass-border)] backdrop-blur-[7px] shadow-2xl max-h-[calc(100vh-170px)] overflow-y-auto ${
         side === "left" ? "left-[104px]" : "right-[104px]"
       } ${wide ? "w-[min(860px,calc(100vw-220px))]" : "w-[min(740px,calc(100vw-220px))]"}`}
     >
@@ -203,9 +161,9 @@ export function DrawerShell({
             type="button"
             onClick={onClose}
             aria-label={`Fermer ${title}`}
-            className="w-8 h-8 rounded-[11px] border border-line bg-surface/90 text-ink font-extrabold hover:bg-mint transition-colors"
+            className="hud-orb"
           >
-            ×
+            <CloseIcon />
           </button>
         </div>
       </div>

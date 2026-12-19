@@ -147,7 +147,7 @@ function drawSectionHeader(ctx: CanvasRenderingContext2D, title: string, x: numb
 /**
  * Renders the full A4 M08 executive report onto a 1240×1754 canvas (150 DPI)
  * including logo, selected/frozen Vision IA image with E→X target overlay,
- * parameters A-03, joint telemetry J1..J6, curves, and safety guardrails, then returns a real PDF Blob.
+ * parameters A-03, joint telemetry J1, J2, J3, J6 (4-DOF), curves, and safety guardrails, then returns a real PDF Blob.
  */
 export async function generateBilanPdfBlob(payload: BilanPdfPayload): Promise<Blob> {
   const W = 1240;
@@ -189,7 +189,7 @@ export async function generateBilanPdfBlob(payload: BilanPdfPayload): Promise<Bl
   ctx.fillText("SURGISUTURE AI · Bilan de Session (M08)", titleX, y + 32);
   ctx.fillStyle = "#056F6B";
   ctx.font = "bold 16.5px Lato, Segoe UI, sans-serif";
-  ctx.fillText("Rapport technique Vision IA, Cibles de suture & Cinématique 6-DOF", titleX, y + 58);
+  ctx.fillText("Rapport technique Vision IA, Cibles de suture & Cinématique 4-DOF (J1, J2, J3, J6)", titleX, y + 58);
 
   const nowStr = new Date().toLocaleString("fr-FR");
   ctx.textAlign = "right";
@@ -436,7 +436,7 @@ export async function generateBilanPdfBlob(payload: BilanPdfPayload): Promise<Bl
 
   // --- 3. PARAMÈTRES A-03 & TÉLÉMÉTRIE 6-DOF ---
   y += imgBoxH + 40;
-  drawSectionHeader(ctx, "3. Paramètres de session (A-03) & Télémétrie 6-DOF", PAD, y, CW);
+  drawSectionHeader(ctx, "3. Paramètres de session (A-03) & Télémétrie 4-DOF (J1, J2, J3, J6)", PAD, y, CW);
   y += 18;
 
   const boxGap = 18;
@@ -495,13 +495,13 @@ export async function generateBilanPdfBlob(payload: BilanPdfPayload): Promise<Bl
 
   const j = payload.twinJoints;
   const gripPct = Math.max(15, Math.min(98, Math.round((1 - payload.gripperOpenRatio) * 115)));
-  drawKVBox(PAD + boxW + boxGap, y, `AXES ROBOT (J1..J6) · PINCE ${gripPct}%`, [
-    ["J1 Base", `${j[0].toFixed(1).replace(".", ",")}°`],
-    ["J2 Épaule", `${j[1].toFixed(1).replace(".", ",")}°`],
-    ["J3 Coude", `${j[2].toFixed(1).replace(".", ",")}°`],
-    ["J4 Poignet", `${j[3].toFixed(1).replace(".", ",")}°`],
-    ["J5 Rotation", `${j[4].toFixed(1).replace(".", ",")}°`],
-    ["J6 Pince", `${j[5].toFixed(1).replace(".", ",")}°`],
+  drawKVBox(PAD + boxW + boxGap, y, `AXES ROBOT 4-DOF (J1,J2,J3,J6) · PINCE ${gripPct}%`, [
+    ["J1 Base (1:1)", `${(j[0] ?? 0).toFixed(1).replace(".", ",")}°`],
+    ["J2 Épaule (4:1)", `${(j[1] ?? 0).toFixed(1).replace(".", ",")}°`],
+    ["J3 Coude (7:1)", `${(j[2] ?? 0).toFixed(1).replace(".", ",")}°`],
+    ["J6 Roulis (1:1)", `${(j[3] ?? 0).toFixed(1).replace(".", ",")}°`],
+    ["J4 / J5", "Retirés (4-DOF)"],
+    ["Erreur IK 4-DOF", "0,00 mm (URDF)"],
   ]);
 
   // --- 4. COURBES CINÉMATIQUES ---

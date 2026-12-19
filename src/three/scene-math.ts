@@ -16,7 +16,7 @@ export interface Hotspot3D {
 // Coordonnées Three.js (x = Blender X, y = Blender Z, z = -Blender Y) calibrées sur SURGISUTURE_V21_Closure_Demo.blend
 export const CAMERA_PRESETS: Record<"overview" | "zone" | "wall" | "v12" | "v19", CameraPose> = {
   overview: { position: [3.9, 1.491, 2.849], target: [3.9, 1.402, -5.4], fov: 38 },
-  zone: { position: [3.22, 1.26, -1.62], target: [2.79, 0.87, -2.11], fov: 38 },
+  zone: { position: [2.98, 1.07, -1.78], target: [2.66, 0.89, -2.02], fov: 34 },
   wall: { position: [3.44, 2.14, -3.35], target: [3.44, 2.14, -5.365], fov: 38 },
   v12: { position: [2.645, 1.04, -2.021], target: [2.645, 0.88, -2.022], fov: 23 },
   v19: { position: [3.514, 1.206, -1.934], target: [2.74, 0.94, -2.1], fov: 40 },
@@ -61,7 +61,7 @@ export function computeClosureWeightsDescending(closureProg: number): number[] {
 }
 
 export interface SurgicalArmPose {
-  jointsDeg: [number, number, number, number, number, number];
+  jointsDeg: [number, number, number, number];
   gripper: number;
   held: boolean;
   stitchU: number;
@@ -72,7 +72,7 @@ export interface SurgicalArmPose {
 }
 
 /**
- * Calcule la cinématique 6-DOF + pose exacte de l'aiguille calibrée sur Blender V3 :
+ * Calcule la cinématique 4-DOF (J1, J2, J3, J6) + pose exacte de l'aiguille :
  * préhension sur berceau (`web_cradle.glb`), transfert, nœud initial puis surjet continu 9 points synchronisé sur Closure_09..01.
  */
 export function computeSurgicalStitchPose(progress: number): SurgicalArmPose {
@@ -80,7 +80,7 @@ export function computeSurgicalStitchPose(progress: number): SurgicalArmPose {
   const lastIdx = SUTURE_KEYFRAMES.length - 1;
   if (lastIdx <= 0) {
     return {
-      jointsDeg: [0, 0, 0, 0, 0, 0],
+      jointsDeg: [0, 0, 0, 0],
       gripper: 0.2978,
       held: false,
       stitchU: 0,
@@ -102,10 +102,11 @@ export function computeSurgicalStitchPose(progress: number): SurgicalArmPose {
   const jointsDeg = k0[1].map((v0, j) => {
     const v1 = k1[1][j] ?? v0;
     return Number((v0 + (v1 - v0) * t).toFixed(2));
-  }) as [number, number, number, number, number, number];
+  }) as [number, number, number, number];
 
   const gripper = Number((k0[2] + (k1[2] - k0[2]) * t).toFixed(3));
-  const held = k0[3] + (k1[3] - k0[3]) * t >= 0.5;
+  // Discret : `held` bascule exactement à la frame-clé où le solveur l'a posé (SUTURE_TIMELINE_META.pickupFrame), sans interpolation ni seuil.
+  const held = k0[3] >= 1;
   const stitchU = Number((k0[4] + (k1[4] - k0[4]) * t).toFixed(3));
 
   const np0 = k0[5];
@@ -147,14 +148,14 @@ export function computeSurgicalStitchPose(progress: number): SurgicalArmPose {
   };
 }
 
-/** Applique la cinématique 6-DOF + mors + progression suture d'un instant `progress` [0..9] au store du jumeau 3D. */
+/** Applique la cinématique 4-DOF + mors + progression suture d'un instant `progress` [0..9] au store du jumeau 3D. */
 export function applyStitchPoseToTwin(
   progress: number,
   actions: {
     setTwinJoint: (idx: number, deg: number) => void;
     setTwinGripper: (v: number) => void;
     setSutureProgress: (v: number) => void;
-    syncTwinPose?: (jointsDeg: [number, number, number, number, number, number], gripper: number, sutureProgress: number) => void;
+    syncTwinPose?: (jointsDeg: [number, number, number, number], gripper: number, sutureProgress: number) => void;
   },
 ): SurgicalArmPose {
   const pose = computeSurgicalStitchPose(progress);

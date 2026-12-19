@@ -24,8 +24,9 @@ describe("contrats zod ↔ instantané mock", () => {
   it("journal : une entrée valide", () => {
     expect(journalEntry.safeParse({ at: "2026-01-01T00:00:00Z", run_id: "r", stop_confirmation: null, message: "x", source: "demo" }).success).toBe(true);
   });
-  it("joint_states : 6 pivots J1..J6", () => {
-    expect(JOINT_NAMES).toHaveLength(6);
+  it("joint_states : 4 pivots canoniques J1, J2, J3, J6", () => {
+    expect(JOINT_NAMES).toHaveLength(4);
+    expect(JOINT_NAMES).toEqual(["J1_Pivot", "J2_Pivot", "J3_Pivot", "J6_Pivot"]);
     expect(jointStates.safeParse({ ...s.joints, names: ["J1_Pivot"] }).success).toBe(false);
   });
   it("reprise automatique interdite (S7-14)", () => {
