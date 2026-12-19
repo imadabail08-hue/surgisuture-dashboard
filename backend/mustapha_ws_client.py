@@ -4,10 +4,10 @@ Installation (sur le PC Linux de Mustapha) :
     pip install websockets
 
 Lancement réel (ROS 2 connecté) :
-    python3 mustapha_ws_client.py --url ws://100.74.181.15:8000/ws/robot
+    python3 mustapha_ws_client.py --url ws://127.0.0.1:8000/ws/robot
 
 Lancement test démo automatique :
-    python3 mustapha_ws_client.py --url ws://100.74.181.15:8000/ws/robot --demo
+    python3 mustapha_ws_client.py --url ws://127.0.0.1:8000/ws/robot --demo
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ try:
 except ImportError as exc:  # pragma: no cover
     raise SystemExit("Installez websockets d'abord : pip install websockets") from exc
 
-DEFAULT_WS_URL = "ws://100.74.181.15:8000/ws/robot"
+DEFAULT_WS_URL = "ws://127.0.0.1:8000/ws/robot"
 
 
 async def send_event(ws: Any, ev_type: str, payload: dict[str, Any]) -> None:

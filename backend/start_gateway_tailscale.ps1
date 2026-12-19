@@ -3,7 +3,7 @@
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $ScriptDir
 
-$TailscaleIp = "100.74.181.15"
+$TailscaleIp = "127.0.0.1"
 try {
     $Detected = (tailscale ip -4 2>$null | Select-Object -First 1).Trim()
     if ($Detected) { $TailscaleIp = $Detected }
