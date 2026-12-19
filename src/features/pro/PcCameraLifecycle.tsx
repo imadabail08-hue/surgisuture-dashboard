@@ -3,6 +3,9 @@ import { useStore } from "@/store";
 import { observePcVision } from "./pc-camera-course";
 import { getPcInference, startPcCamera, startPcInference, usePcCamera } from "./pc-camera-stream";
 
+import { LiveAdapter } from "@/adapters/live";
+import { relayWall } from "./isaac-screen-relay";
+
 const SPAM_WINDOW_MS = 8000;
 
 /**
@@ -16,6 +19,11 @@ export function PcCameraLifecycle({ moving }: { moving: () => boolean }) {
   const inferenceEnabled = useStore((s) => s.pcInferenceEnabled);
   const activeDrawer = useStore((s) => s.activeDrawer);
   const { video } = usePcCamera();
+
+  const adapter = useStore(s => s.adapter);
+  useEffect(() => {
+    if (pc && video && adapter instanceof LiveAdapter) return relayWall(adapter, video);
+  }, [pc, video, adapter]);
 
   const movingRef = useRef(moving);
   const videoRef = useRef(video);

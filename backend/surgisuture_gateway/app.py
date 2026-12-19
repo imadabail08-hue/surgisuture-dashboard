@@ -7,6 +7,9 @@ import hmac
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import Response
+from typing import Literal
+from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
 
 from .schemas import (
@@ -28,6 +31,14 @@ from .schemas import (
     WorkflowConfigPayload,
 )
 from .state import GatewayState, utc_iso
+
+
+class IsaacScreenPayload(BaseModel):
+    wall_data_url: str | None = Field(None, max_length=546160)
+    table_data_url: str | None = Field(None, max_length=546160)
+    wall_title: str | None = Field(None, max_length=128)
+    wall_badge: str | None = Field(None, max_length=128)
+    wall_footer: str | None = Field(None, max_length=192)
 
 
 def create_app(gateway_state: GatewayState | None = None, simulate: bool | None = None) -> FastAPI:
@@ -66,6 +77,27 @@ def create_app(gateway_state: GatewayState | None = None, simulate: bool | None 
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.post("/api/ingest/isaac-screens")
+    async def ingest_screens(payload: IsaacScreenPayload):
+        try:
+            state.isaac_screens.ingest(payload.model_dump(exclude_none=True))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {"ok": True}
+
+    @app.get("/api/isaac-screens/meta")
+    async def screens_meta():
+        return state.isaac_screens.meta()
+
+    @app.get("/api/isaac-screens/{name}.jpg")
+    async def screen_image(name: Literal["wall", "table"]):
+        cache = state.isaac_screens
+        age = cache.age(name)
+        if age is None or age > 15:
+            return Response(status_code=204, headers={"Cache-Control": "no-store"})
+        raw, mime, _ = cache.frames[name]
+        return Response(raw, media_type=mime, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/health")
     async def health() -> dict[str, object]:

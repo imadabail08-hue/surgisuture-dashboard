@@ -506,3 +506,32 @@ def test_ros2_connection_waits_for_fresh_joint_states() -> None:
         stale = ros2()
         assert stale["state"] != "connecte"
         assert "attente" in stale["detail"]
+
+def test_isaac_screens_isolated_cache(monkeypatch):
+    import base64
+    import time
+
+    app = create_app(simulate=False)
+    client = TestClient(app)
+    path = "/api/isaac-screens/"
+    before = client.get("/api/snapshot").json()
+    baseline = client.get("/suture/reobserve").json()
+    now = time.monotonic()
+    assert client.get(path + "table.jpg").status_code == 204
+    jpeg = bytes.fromhex("ffd8ffe00010")
+    png = bytes.fromhex("89504e470d0a1a0a")
+    payload = {"wall_data_url": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode(),
+               "table_data_url": "data:image/png;base64," + base64.b64encode(png).decode(),
+               "wall_title": "Vision"}
+    assert client.post("/api/ingest/isaac-screens", json=payload).is_success
+    assert client.post("/api/ingest/isaac-screens", json={**payload, "table_data_url":"bad"}).status_code == 422
+    meta = client.get(path + "meta").json()
+    assert meta["wall_seq"] == meta["table_seq"] == 1 and meta["wall_title"] == "Vision"
+    for key, data, mime in (("wall", jpeg, "image/jpeg"), ("table", png, "image/png")):
+        r = client.get(path + key + ".jpg")
+        assert r.status_code == 200 and r.content == data and r.headers["content-type"] == mime
+    after = client.get("/api/snapshot").json()
+    assert (after["camera"], after["visionImages"]) == (before["camera"], before["visionImages"])
+    assert client.get("/suture/reobserve").json()["valide"] == baseline["valide"]
+    monkeypatch.setattr(time, "monotonic", lambda: now + 30)
+    assert client.get(path + "wall.jpg").status_code == 204

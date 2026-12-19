@@ -4,6 +4,8 @@ import { Environment, Html, OrbitControls, useGLTF, useTexture } from "@react-th
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { isLiveCourseChannel, useStore } from "@/store";
+import { LiveAdapter } from "@/adapters/live";
+import { tableRelay } from "@/features/pro/isaac-screen-relay";
 import { JOINT_NAMES } from "@/contracts";
 import { VISION_LIVE_URL } from "@/config/live-urls";
 import { useVisionLive } from "@/features/pro/vision-live";
@@ -180,6 +182,13 @@ function SurgicalRoomModels() {
     });
     return { rt, cam, mat };
   }, []);
+
+  const relay = useRef<ReturnType<typeof tableRelay> | null>(null);
+  useEffect(() => {
+    if (!(adapter instanceof LiveAdapter)) return;
+    relay.current = tableRelay(adapter, tableFeed.rt);
+    return () => { relay.current?.stop(); relay.current = null; };
+  }, [adapter, tableFeed]);
 
   const wallLiveGeo = useMemo(() => {
     const g = new THREE.PlaneGeometry(1.77125, 0.99682);
@@ -669,6 +678,7 @@ function SurgicalRoomModels() {
     gl.shadowMap.autoUpdate = prevShadowAuto;
     if (scr) scr.visible = true;
     if (wallGrp) wallGrp.visible = true;
+    void relay.current?.capture(gl, now);
   });
 
   return (

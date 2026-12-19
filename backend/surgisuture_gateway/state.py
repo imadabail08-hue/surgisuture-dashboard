@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import asyncio
 import json
 import math
@@ -143,10 +145,53 @@ def make_default_snapshot() -> SurgiSnapshot:
     )
 
 
+class IsaacScreens:
+    """Ephemeral display-only frames, isolated from observation and safety state."""
+
+    def __init__(self):
+        self.frames = {}
+        self.seq = {"wall": 0, "table": 0}
+        self.labels = {"wall_title": "", "wall_badge": "", "wall_footer": ""}
+
+    def ingest(self, payload):
+        pending = {}
+        for name in self.seq:
+            value = payload.get(name + "_data_url")
+            if value is None:
+                continue
+            header, _, encoded = value.partition(",")
+            mime = {"data:image/jpeg;base64": "image/jpeg", "data:image/png;base64": "image/png"}.get(header)
+            if not mime or len(encoded) > 4 * ((409600 + 2) // 3):
+                raise ValueError("Format ou taille d’image invalide")
+            try:
+                raw = base64.b64decode(encoded, validate=True)
+            except binascii.Error as exc:
+                raise ValueError("Base64 invalide") from exc
+            magic = bytes.fromhex("ffd8ff" if mime == "image/jpeg" else "89504e470d0a1a0a")
+            if not raw.startswith(magic) or len(raw) > 409600:
+                raise ValueError("Image invalide ou supérieure à 400 Kio")
+            pending[name] = (raw, mime, time.monotonic())
+        for name, frame in pending.items():
+            self.frames[name] = frame
+            self.seq[name] += 1
+        for key in self.labels:
+            if key in payload:
+                self.labels[key] = payload[key]
+
+    def age(self, name):
+        frame = self.frames.get(name)
+        return round(time.monotonic() - frame[2], 3) if frame else None
+
+    def meta(self):
+        return {**self.labels, **{k + "_seq": v for k, v in self.seq.items()},
+                **{k + "_age_s": self.age(k) for k in self.seq}}
+
+
 class GatewayState:
     """Orchestre l'état live, le contrôle jumeau numérique et les garde-fous (S5-11, S7-14)."""
 
     def __init__(self, simulate: bool | None = None) -> None:
+        self.isaac_screens = IsaacScreens()
         # Règle G07 : les valeurs de démonstration (0,25 mm, ouvertures…) ne sont injectées
         # qu'en mode simulateur EXPLICITE (simulate=True ou SURGISUTURE_SIMULATE=1).
         self.simulate: bool = (
